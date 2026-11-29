@@ -464,6 +464,90 @@ def remember_account_columns(
     _write(data, environ)
 
 
+# ------------------------------------------------------------- custom themes
+def theme_snapshot(environ: dict[str, str] | None = None) -> dict:
+    """A serialisable snapshot of the current visual settings."""
+    return {
+        "base": theme_choice(environ),
+        "font_family": font_family_choice(environ),
+        "font_weights": font_weights_choice(environ),
+        "frame_colors": frame_color_settings(environ),
+        "category_colors": category_color_overrides(environ),
+        "chart_style": chart_style_choice(environ),
+    }
+
+
+def custom_themes(
+    environ: dict[str, str] | None = None,
+) -> dict[str, dict]:
+    """All saved theme snapshots, by name."""
+    raw = _read(environ).get("custom_themes")
+    if not isinstance(raw, dict):
+        return {}
+    themes: dict[str, dict] = {}
+    for name, snapshot in raw.items():
+        if isinstance(name, str) and name.strip() and isinstance(snapshot, dict):
+            themes[name.strip()] = snapshot
+    return themes
+
+
+def remember_custom_theme(
+    name: str,
+    snapshot: dict,
+    environ: dict[str, str] | None = None,
+) -> None:
+    """Save or replace a named theme snapshot."""
+    clean = name.strip()
+    if not clean:
+        return
+    data = _read(environ)
+    themes = data.get("custom_themes")
+    if not isinstance(themes, dict):
+        themes = {}
+    themes[clean] = dict(snapshot)
+    data["custom_themes"] = themes
+    _write(data, environ)
+
+
+def delete_custom_theme(
+    name: str, environ: dict[str, str] | None = None
+) -> None:
+    data = _read(environ)
+    themes = data.get("custom_themes")
+    if not isinstance(themes, dict):
+        return
+    themes.pop(name.strip(), None)
+    if themes:
+        data["custom_themes"] = themes
+    else:
+        data.pop("custom_themes", None)
+    _write(data, environ)
+
+
+def apply_theme_snapshot(
+    snapshot: dict, environ: dict[str, str] | None = None
+) -> None:
+    """Write a saved snapshot back into the normal settings."""
+    if not isinstance(snapshot, dict):
+        return
+    base = snapshot.get("base")
+    remember_theme(
+        base if isinstance(base, str) and base else DEFAULT_THEME, environ
+    )
+    family = snapshot.get("font_family")
+    remember_font_family(family if isinstance(family, str) else "", environ)
+    weights = snapshot.get("font_weights")
+    remember_font_weights(weights if isinstance(weights, dict) else {}, environ)
+    frames = snapshot.get("frame_colors")
+    remember_frame_colors(frames if isinstance(frames, dict) else {}, environ)
+    colors = snapshot.get("category_colors")
+    remember_category_colors(
+        colors if isinstance(colors, dict) else {}, environ
+    )
+    style = snapshot.get("chart_style")
+    remember_chart_style(style if isinstance(style, str) else "donut", environ)
+
+
 def _write(data: dict, environ: dict[str, str] | None = None) -> None:
     config = config_path(environ)
     config.parent.mkdir(parents=True, exist_ok=True)

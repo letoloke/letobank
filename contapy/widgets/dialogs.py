@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -70,14 +71,18 @@ from ..config import (
     FRAME_PANEL_KEYS,
     STRIP_TABS,
     account_columns_choice,
+    apply_theme_snapshot,
     category_color_overrides,
+    custom_themes,
     date_format_choice,
+    delete_custom_theme,
     font_family_choice,
     font_weights_choice,
     frame_color_settings,
     ledger_status_choice,
     remember_account_columns,
     remember_category_colors,
+    remember_custom_theme,
     remember_date_format,
     remember_font_family,
     remember_font_weights,
@@ -87,6 +92,7 @@ from ..config import (
     remember_theme,
     strip_tab_order,
     theme_choice,
+    theme_snapshot,
 )
 from ..omarchy import base_category_color
 from ..dates import DATE_FORMATS, qt_date_format
@@ -2044,6 +2050,44 @@ class PreferencesDialog(QDialog):
         theme_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(theme_help)
 
+        saved_row = QHBoxLayout()
+        saved_row.setSpacing(10)
+        saved_label = QLabel("Saved themes")
+        saved_label.setFont(font(13, 400))
+        saved_label.setStyleSheet(f"color:{C.TEXT_SOFT};")
+        saved_row.addWidget(saved_label)
+        self.saved_theme_combo = QComboBox()
+        self.saved_theme_combo.setFont(font(13, 400))
+        saved_row.addWidget(self.saved_theme_combo, 1)
+        root.addLayout(saved_row)
+
+        saved_buttons = QHBoxLayout()
+        saved_buttons.setSpacing(8)
+        saved_buttons.addStretch(1)
+        self.save_theme_button = QPushButton("Save current…")
+        self.save_theme_button.setAutoDefault(False)
+        self.save_theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_theme_button.clicked.connect(self._save_current_theme)
+        saved_buttons.addWidget(self.save_theme_button)
+        self.apply_saved_theme_button = QPushButton("Apply")
+        self.apply_saved_theme_button.setAutoDefault(False)
+        self.apply_saved_theme_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.apply_saved_theme_button.clicked.connect(self._apply_saved_theme)
+        saved_buttons.addWidget(self.apply_saved_theme_button)
+        self.delete_saved_theme_button = QPushButton("Delete")
+        self.delete_saved_theme_button.setAutoDefault(False)
+        self.delete_saved_theme_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.delete_saved_theme_button.clicked.connect(
+            self._delete_saved_theme
+        )
+        saved_buttons.addWidget(self.delete_saved_theme_button)
+        root.addLayout(saved_buttons)
+        self._refresh_saved_themes()
+
         date_row = QHBoxLayout()
         date_row.setSpacing(10)
         date_label = QLabel("Date format")
@@ -2193,6 +2237,79 @@ class PreferencesDialog(QDialog):
         footer.setFont(font(12, 400))
         footer.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(footer)
+
+    def _refresh_saved_themes(self, select: str | None = None) -> None:
+        themes = custom_themes()
+        self.saved_theme_combo.blockSignals(True)
+        self.saved_theme_combo.clear()
+        for name in themes:
+            self.saved_theme_combo.addItem(name, name)
+        if select:
+            index = self.saved_theme_combo.findData(select)
+            if index >= 0:
+                self.saved_theme_combo.setCurrentIndex(index)
+        has_themes = bool(themes)
+        if not has_themes:
+            self.saved_theme_combo.addItem("No saved themes", None)
+        self.saved_theme_combo.setEnabled(has_themes)
+        self.apply_saved_theme_button.setEnabled(has_themes)
+        self.delete_saved_theme_button.setEnabled(has_themes)
+        self.saved_theme_combo.blockSignals(False)
+
+    def _save_current_theme(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self, "Save current theme", "Theme name:"
+        )
+        name = name.strip()
+        if not accepted or not name:
+            return
+        if name in custom_themes():
+            answer = QMessageBox.question(
+                self,
+                "Replace theme",
+                f"A theme named “{name}” already exists. Replace it?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        snapshot = theme_snapshot()
+        base = self.theme_combo.currentData()
+        if base:
+            snapshot["base"] = base
+        remember_custom_theme(name, snapshot)
+        self._refresh_saved_themes(select=name)
+
+    def _apply_saved_theme(self) -> None:
+        name = self.saved_theme_combo.currentData()
+        if not name:
+            return
+        snapshot = custom_themes().get(name)
+        if not snapshot:
+            return
+        apply_theme_snapshot(snapshot)
+        base = snapshot.get("base")
+        if isinstance(base, str):
+            index = self.theme_combo.findData(base)
+            if index >= 0:
+                self.theme_combo.setCurrentIndex(index)
+        self.changed_theme = True
+        self.accept()
+
+    def _delete_saved_theme(self) -> None:
+        name = self.saved_theme_combo.currentData()
+        if not name:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Delete theme",
+            f"Delete “{name}”?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            delete_custom_theme(name)
+            self._refresh_saved_themes()
 
     def _strip_order_changed(self, position: int) -> None:
         combo = self.strip_combos[position]

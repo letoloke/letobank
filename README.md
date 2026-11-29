@@ -542,6 +542,13 @@ If the selected theme disappears, LetoBank falls back to the graphite palette;
 One Dark and LetoBank CLI are bundled so those choices work without Omarchy
 installed.
 
+**Saved themes** captures more than the palette. Use **Save current…** to name
+the current look — base palette, font family, body/heading/emphasis weights,
+panel frame colors, category colors and chart style — then **Apply** to restore
+it later and **Delete** to remove it. Snapshots live in `config.json` under
+`custom_themes`; the normal settings are updated when a saved theme is applied,
+so the rest of the app (Visuals, chart options, category colors) stays in sync.
+
 Environment variables override the saved choice:
 
 ```bash

@@ -15,10 +15,13 @@ from contapy.config import (
     FRAME_PANEL_KEYS,
     STRIP_TABS,
     account_columns_choice,
+    apply_theme_snapshot,
     category_color_overrides,
     chart_style_choice,
     config_path,
+    custom_themes,
     date_format_choice,
+    delete_custom_theme,
     font_family_choice,
     font_weight_choice,
     font_weights_choice,
@@ -28,6 +31,7 @@ from contapy.config import (
     remember_account_columns,
     remember_category_colors,
     remember_chart_style,
+    remember_custom_theme,
     remember_database,
     remember_date_format,
     remember_font_family,
@@ -40,6 +44,7 @@ from contapy.config import (
     resolved_frame_colors,
     strip_tab_order,
     theme_choice,
+    theme_snapshot,
 )
 from contapy.dates import DEFAULT_DATE_FORMAT
 from contapy.omarchy import DEFAULT_THEME
@@ -207,6 +212,46 @@ class ConfigTests(unittest.TestCase):
         )
         remember_account_columns([], self.env)
         self.assertEqual(account_columns_choice(self.env), ["reconciled"])
+
+    def test_custom_theme_round_trip_and_apply(self) -> None:
+        snapshot = {
+            "base": "letobank-cli",
+            "font_family": "JetBrains Mono",
+            "font_weights": {"body": 300, "heading": 500, "emphasis": 700},
+            "frame_colors": {
+                "mode": "single",
+                "single": "#123456",
+                "panels": {},
+            },
+            "category_colors": {"renta": "#abcdef"},
+            "chart_style": "pie",
+        }
+        remember_custom_theme("Mine", snapshot, self.env)
+        self.assertEqual(custom_themes(self.env), {"Mine": snapshot})
+
+        apply_theme_snapshot(snapshot, self.env)
+        self.assertEqual(theme_choice(self.env), "letobank-cli")
+        self.assertEqual(font_family_choice(self.env), "JetBrains Mono")
+        self.assertEqual(font_weights_choice(self.env)["body"], 300)
+        self.assertEqual(frame_color_settings(self.env)["mode"], "single")
+        self.assertEqual(
+            category_color_overrides(self.env), {"renta": "#abcdef"}
+        )
+        self.assertEqual(chart_style_choice(self.env), "pie")
+
+        delete_custom_theme("Mine", self.env)
+        self.assertEqual(custom_themes(self.env), {})
+
+    def test_theme_snapshot_matches_saved_settings(self) -> None:
+        remember_theme("one-dark", self.env)
+        remember_font_family("Noto Sans Mono", self.env)
+        remember_font_weights({"body": 400}, self.env)
+        remember_chart_style("bars", self.env)
+        snapshot = theme_snapshot(self.env)
+        self.assertEqual(snapshot["base"], "one-dark")
+        self.assertEqual(snapshot["font_family"], "Noto Sans Mono")
+        self.assertEqual(snapshot["font_weights"], {"body": 400})
+        self.assertEqual(snapshot["chart_style"], "bars")
 
     def test_corrupt_config_returns_none(self) -> None:
         config = config_path(self.env)
