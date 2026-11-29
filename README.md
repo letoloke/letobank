@@ -556,6 +556,61 @@ location gets its own `dailylbaka` folder.
 
 > **Upgrading from Budget:** if the old `~/.local/share/budget/budget.db` exists, the first LetoBank launch copies it to the new location automatically. The original file is left untouched. `CONTAPY_DB` overrides the path; the older `BUDGET_DB` variable is still honoured.
 
+### Backing up and moving to another computer
+
+The database holds the accounts and transactions. To reproduce the same *setup*
+elsewhere, also copy the **config file** — it is where the appearance and
+preferences live.
+
+| What | Linux | Windows |
+|---|---|---|
+| Database | `~/.local/share/contapy/contapy.db` | `%LOCALAPPDATA%\contapy\contapy.db` |
+| Config | `~/.config/contapy/config.json` | `%APPDATA%\contapy\config.json` |
+
+The config contains the theme and saved theme presets, font family and
+body/heading/emphasis weights, panel frame colors, category colors, chart
+style, scheduled tab order, visible account columns, tiled/floating ledger
+windows, date format, ledger status filter, the remembered database path, and
+the LAN sync token/port.
+
+Close LetoBank before copying the config. On the new machine, install the same
+release, close it once, restore the files to the same paths, and launch. If the
+database lives somewhere else, open it once with **File → Open Database…** so
+the remembered path is updated.
+
+Also copy when relevant:
+
+- **Custom Omarchy theme** — if the selected theme is not a built-in one, copy
+  the theme directory (for example `~/.config/omarchy/themes/<slug>/colors.toml`)
+  or the Omarchy current-theme file.
+- **Custom font** — a font chosen in Visuals that is not the bundled JetBrains
+  Mono must be installed on the new machine, otherwise Qt falls back.
+- **`activity-history.md`** — beside the database, if you want the action log.
+- **`dailylbaka/` and `import-backups/`** — beside the database, if you want the
+  historical safety copies.
+- **Phone pairing** — the token and port are in the config; the Android app may
+  still need to re-pair if the new machine has a different IP.
+
+Not needed: screenshots, the application code, bundled fonts/assets, or window
+size and splitter positions (those are not persisted).
+
+Linux:
+
+```bash
+tar czf letobank-setup.tgz \
+  ~/.config/contapy/config.json \
+  ~/.local/share/contapy/contapy.db
+```
+
+Windows PowerShell:
+
+```powershell
+Compress-Archive `
+  "$env:APPDATA\contapy\config.json", `
+  "$env:LOCALAPPDATA\contapy\contapy.db" `
+  letobank-setup.zip
+```
+
 ### Theme
 
 LetoBank defaults to **LetoBank CLI** on this branch: a terminal-style theme shared
