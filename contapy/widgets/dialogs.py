@@ -80,6 +80,7 @@ from ..config import (
     font_weights_choice,
     frame_color_settings,
     ledger_status_choice,
+    ledger_window_mode,
     remember_account_columns,
     remember_category_colors,
     remember_custom_theme,
@@ -88,6 +89,7 @@ from ..config import (
     remember_font_weights,
     remember_frame_colors,
     remember_ledger_status,
+    remember_ledger_window_mode,
     remember_strip_tab_order,
     remember_theme,
     strip_tab_order,
@@ -2008,6 +2010,7 @@ class PreferencesDialog(QDialog):
         self.changed_date_format = False
         self.changed_strip_order = False
         self.changed_account_columns = False
+        self.changed_ledger_window = False
         self.setWindowTitle("Preferences")
         self.setModal(True)
         self.setMinimumWidth(520)
@@ -2195,6 +2198,39 @@ class PreferencesDialog(QDialog):
         columns_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(columns_help)
 
+        ledger_row = QHBoxLayout()
+        ledger_row.setSpacing(10)
+        ledger_label = QLabel("Ledger windows")
+        ledger_label.setFont(font(13, 400))
+        ledger_label.setStyleSheet(f"color:{C.TEXT_SOFT};")
+        ledger_row.addWidget(ledger_label)
+        self.ledger_window_combo = QComboBox()
+        self.ledger_window_combo.setFont(font(13, 400))
+        self.ledger_window_combo.addItem(
+            "Tiled (regular window)", "tile"
+        )
+        self.ledger_window_combo.addItem(
+            "Floating (above dashboard)", "float"
+        )
+        ledger_index = self.ledger_window_combo.findData(
+            ledger_window_mode()
+        )
+        self.ledger_window_combo.setCurrentIndex(
+            ledger_index if ledger_index >= 0 else 0
+        )
+        ledger_row.addWidget(self.ledger_window_combo, 1)
+        root.addLayout(ledger_row)
+
+        ledger_help = QLabel(
+            "Tiled ledgers behave like normal application windows and can be "
+            "tiled by Hyprland. Floating ledgers stay above the dashboard. "
+            "Applies to ledgers opened from now on."
+        )
+        ledger_help.setWordWrap(True)
+        ledger_help.setFont(font(12, 400))
+        ledger_help.setStyleSheet(f"color:{C.MUTED_DARK};")
+        root.addWidget(ledger_help)
+
         path_label = QLabel(str(store.path))
         path_label.setWordWrap(True)
         path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -2352,6 +2388,10 @@ class PreferencesDialog(QDialog):
         if columns != account_columns_choice():
             remember_account_columns(columns)
             self.changed_account_columns = True
+        ledger_mode = self.ledger_window_combo.currentData()
+        if ledger_mode and ledger_mode != ledger_window_mode():
+            remember_ledger_window_mode(ledger_mode)
+            self.changed_ledger_window = True
         super().accept()
 
     def _open_folder(self) -> None:

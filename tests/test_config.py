@@ -13,6 +13,7 @@ from contapy.config import (
     DEFAULT_LEDGER_STATUS,
     DEFAULT_STRIP_ORDER,
     FRAME_PANEL_KEYS,
+    LEDGER_WINDOW_MODES,
     STRIP_TABS,
     account_columns_choice,
     apply_theme_snapshot,
@@ -28,6 +29,7 @@ from contapy.config import (
     frame_color_settings,
     last_database,
     ledger_status_choice,
+    ledger_window_mode,
     remember_account_columns,
     remember_category_colors,
     remember_chart_style,
@@ -39,6 +41,7 @@ from contapy.config import (
     remember_font_weights,
     remember_frame_colors,
     remember_ledger_status,
+    remember_ledger_window_mode,
     remember_strip_tab_order,
     remember_theme,
     resolved_frame_colors,
@@ -252,6 +255,14 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(snapshot["font_family"], "Noto Sans Mono")
         self.assertEqual(snapshot["font_weights"], {"body": 400})
         self.assertEqual(snapshot["chart_style"], "bars")
+
+    def test_ledger_window_mode_defaults_to_tile(self) -> None:
+        self.assertEqual(ledger_window_mode(self.env), "tile")
+        self.assertEqual(set(LEDGER_WINDOW_MODES), {"tile", "float"})
+        remember_ledger_window_mode("float", self.env)
+        self.assertEqual(ledger_window_mode(self.env), "float")
+        remember_ledger_window_mode("bogus", self.env)
+        self.assertEqual(ledger_window_mode(self.env), "tile")
 
     def test_corrupt_config_returns_none(self) -> None:
         config = config_path(self.env)

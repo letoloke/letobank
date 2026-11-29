@@ -548,6 +548,27 @@ def apply_theme_snapshot(
     remember_chart_style(style if isinstance(style, str) else "donut", environ)
 
 
+# ---------------------------------------------------------- window behaviour
+LEDGER_WINDOW_MODES = ("tile", "float")
+
+
+def ledger_window_mode(
+    environ: dict[str, str] | None = None,
+) -> str:
+    """Whether ledger windows are tiled (regular) or floating (transient)."""
+    value = _read(environ).get("ledger_window_mode")
+    return value if value in LEDGER_WINDOW_MODES else "tile"
+
+
+def remember_ledger_window_mode(
+    mode: str, environ: dict[str, str] | None = None
+) -> None:
+    value = mode if mode in LEDGER_WINDOW_MODES else "tile"
+    data = _read(environ)
+    data["ledger_window_mode"] = value
+    _write(data, environ)
+
+
 def _write(data: dict, environ: dict[str, str] | None = None) -> None:
     config = config_path(environ)
     config.parent.mkdir(parents=True, exist_ok=True)

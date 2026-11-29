@@ -38,6 +38,7 @@ from .config import (
     font_family_choice,
     font_weights_choice,
     frame_color_settings,
+    ledger_window_mode,
     remember_chart_style,
     remember_database,
     resolved_frame_colors,
@@ -579,7 +580,11 @@ class MainWindow(QMainWindow):
         self._record_activity(
             "Opened account ledger", account.name if account is not None else ""
         )
-        ledger = LedgerWindow(self.store, account_id, self)
+        ledger = LedgerWindow(
+            self.store,
+            account_id,
+            self if ledger_window_mode() == "float" else None,
+        )
         self.ledgers[account_id] = ledger
         ledger.changed.connect(self.refresh_all)
         ledger.activity.connect(self._record_activity)
@@ -969,6 +974,10 @@ class MainWindow(QMainWindow):
             self._record_activity("Reordered transaction tabs")
         if dialog.changed_account_columns:
             self._record_activity("Changed account columns")
+        if dialog.changed_ledger_window:
+            self._record_activity(
+                "Changed ledger window mode", ledger_window_mode()
+            )
         if (
             dialog.changed_theme
             or dialog.changed_strip_order
