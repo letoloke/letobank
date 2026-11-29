@@ -926,9 +926,9 @@ class TransactionDialog(QDialog):
 
         bottom = QHBoxLayout()
         hint = QLabel(
-            "Enter saves · Tab moves · Alt+E/I type"
+            "Enter saves · Tab moves · Alt/Ctrl+E/I type"
             if scheduled
-            else "Enter saves · Tab moves · Alt+E/I/T type · Ctrl+0–5 status · Ctrl+R reconcile"
+            else "Enter saves · Tab moves · Alt/Ctrl+E/I/T type · Ctrl+0–5 status · Ctrl+R reconcile"
         )
         hint.setFont(font(11, 400))
         hint.setStyleSheet(f"color:{C.MUTED_DARK};")
@@ -1125,13 +1125,16 @@ class TransactionDialog(QDialog):
 
     # ------------------------------------------------------------------- type
     def _type_shortcuts(self) -> None:
-        for key, sequence in (
-            ("expense", "Alt+E"),
-            ("income", "Alt+I"),
-            ("transfer", "Alt+T"),
+        for key, alt, ctrl in (
+            ("expense", "Alt+E", "Ctrl+E"),
+            ("income", "Alt+I", "Ctrl+I"),
+            ("transfer", "Alt+T", "Ctrl+T"),
         ):
-            shortcut = QShortcut(QKeySequence(sequence), self)
-            shortcut.activated.connect(lambda k=key: self._set_type(k))
+            for sequence in (alt, ctrl):
+                shortcut = QShortcut(QKeySequence(sequence), self)
+                shortcut.activated.connect(
+                    lambda k=key: self._set_type(k)
+                )
 
     def _status_shortcuts(self) -> None:
         for key, sequence in (
@@ -4391,7 +4394,7 @@ SHORTCUT_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         [
             ("Enter", "Save the transaction"),
             ("Tab", "Move to the next field"),
-            ("Alt+E / Alt+I / Alt+T", "Expense, Income or Transfer"),
+            ("Alt/Ctrl+E/I/T", "Expense, Income or Transfer"),
             ("Ctrl+0–5", "No status, Flagged, Cleared, Reconciled, Remind, Voided"),
             ("Ctrl+R", "Mark the transaction reconciled"),
             ("Esc", "Cancel"),

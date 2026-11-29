@@ -24,7 +24,7 @@ Keyboard-first behaviour:
 
 - **Enter** saves from any field (including an open completion popup).
 - **Tab / Shift+Tab** moves through the form; info buttons are skipped.
-- **Alt+E / Alt+I / Alt+T** switch Expense / Income / Transfer.
+- **Alt+E / Alt+I / Alt+T** or **Ctrl+E / Ctrl+I / Ctrl+T** switch Expense / Income / Transfer.
 - **Ctrl+0…5** set None / Flag / Cleared / Reconciled / Remind / Void.
 - **Ctrl+R** marks the transaction being edited as reconciled.
 - **Escape** cancels.
@@ -692,7 +692,7 @@ python3 main.py --screenshot screenshots/welcome.png --size 1850x835
 | Preferences | `Ctrl+,` |
 | Show the keyboard shortcut list | `Ctrl+K` anywhere in the app, or **Help → Keyboard Shortcuts** |
 
-In the account list: **↑/↓** move, **Home/End** jump, **Enter** opens the ledger. In the ledger: **↑/↓** move, **Home/End** jump, **Enter** opens the selected transaction, **Delete** removes it, **Ctrl+R** reconciles the selection, **Ctrl+Z** undoes the last change, and **Escape** closes the ledger. In the transaction window: **Enter** saves, **Tab** moves, **Alt+E/I/T** switches type and **Ctrl+0–5** sets status. **Escape** cancels. The home strip also supports **↑/↓** and **Enter** (edit scheduled / open future or remind rows). **Ctrl+R** in the main window opens the report window, where **Ctrl+1/2/3/4** switch table, pie, bar and Sankey views and **F5** refreshes.
+In the account list: **↑/↓** move, **Home/End** jump, **Enter** opens the ledger. In the ledger: **↑/↓** move, **Home/End** jump, **Enter** opens the selected transaction, **Delete** removes it, **Ctrl+R** reconciles the selection, **Ctrl+Z** undoes the last change, and **Escape** closes the ledger. In the transaction window: **Enter** saves, **Tab** moves, **Alt+E/I/T** or **Ctrl+E/I/T** switches type and **Ctrl+0–5** sets status. **Escape** cancels. The home strip also supports **↑/↓** and **Enter** (edit scheduled / open future or remind rows). **Ctrl+R** in the main window opens the report window, where **Ctrl+1/2/3/4** switch table, pie, bar and Sankey views and **F5** refreshes.
 
 Press **Ctrl+K** anywhere in LetoBank to open a searchable list of every shortcut, grouped by context (Global, Accounts list, Account ledger, Transaction window, Categories, Reports and Budgets). Type to filter by shortcut, context or action; **Esc** closes the list.
 

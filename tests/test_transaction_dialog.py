@@ -9,6 +9,7 @@ from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
+from PySide6.QtGui import QShortcut
 from PySide6.QtWidgets import QApplication
 
 from contapy.db import DataStore
@@ -110,6 +111,20 @@ class TransactionDialogTransferTests(unittest.TestCase):
             self.dialog.account_combo.currentData(), self.checking
         )
         self.assertTrue(self.dialog.to_account_row.isHidden())
+
+    def test_ctrl_shortcuts_switch_the_transaction_type(self) -> None:
+        shortcuts = {
+            shortcut.key().toString(): shortcut
+            for shortcut in self.dialog.findChildren(QShortcut)
+        }
+        for sequence, expected in (
+            ("Ctrl+I", "income"),
+            ("Ctrl+T", "transfer"),
+            ("Ctrl+E", "expense"),
+        ):
+            self.assertIn(sequence, shortcuts)
+            shortcuts[sequence].activated.emit()
+            self.assertEqual(self.dialog._type, expected)
 
 
 if __name__ == "__main__":
