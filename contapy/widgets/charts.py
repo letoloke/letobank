@@ -252,6 +252,8 @@ class ChartCard(QWidget):
 
 class DonutChart(QWidget):
     sliceActivated = Signal(int)
+    categoryHovered = Signal(str)
+    categoryHoverCleared = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -293,6 +295,21 @@ class DonutChart(QWidget):
         self._style = normalized
         self._hover = -1
         self.update()
+
+    def set_external_hover(self, name: str) -> None:
+        """Highlight a category when another view hovers it."""
+        target = name.casefold()
+        for index, item in enumerate(self.slices):
+            if item.name.casefold() == target:
+                if index != self._hover:
+                    self._hover = index
+                    self.update()
+                return
+
+    def clear_external_hover(self) -> None:
+        if self._hover != -1:
+            self._hover = -1
+            self.update()
 
     # ------------------------------------------------------------------ paint
     def paintEvent(self, event):  # noqa: N802
@@ -461,6 +478,7 @@ class DonutChart(QWidget):
             self.update()
             if index >= 0:
                 item = self.slices[index]
+                self.categoryHovered.emit(item.name)
                 QToolTip.showText(
                     event.globalPosition().toPoint(),
                     f"{item.name}\n{money(item.amount)} · "
@@ -470,6 +488,7 @@ class DonutChart(QWidget):
                 )
                 self.setCursor(Qt.CursorShape.PointingHandCursor)
             else:
+                self.categoryHoverCleared.emit()
                 QToolTip.hideText()
                 self.setCursor(Qt.CursorShape.ArrowCursor)
         super().mouseMoveEvent(event)
@@ -484,6 +503,7 @@ class DonutChart(QWidget):
     def leaveEvent(self, event):  # noqa: N802
         self._hover = -1
         self.update()
+        self.categoryHoverCleared.emit()
         QToolTip.hideText()
         super().leaveEvent(event)
 

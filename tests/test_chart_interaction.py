@@ -86,6 +86,40 @@ class ChartSignalTests(unittest.TestCase):
 
         self.assertEqual(clicked, [6])
 
+    def test_donut_hover_signals_and_external_highlight(self) -> None:
+        chart = DonutChart()
+        self.addCleanup(chart.deleteLater)
+        chart.resize(440, 420)
+        chart.show()
+        chart.set_data(
+            [
+                Slice(f"Category {index}", 10, "#7aa2f7", 0.1)
+                for index in range(10)
+            ],
+            100,
+        )
+        QTest.qWait(50)
+        hovered: list[str] = []
+        cleared: list[bool] = []
+        chart.categoryHovered.connect(hovered.append)
+        chart.categoryHoverCleared.connect(lambda: cleared.append(True))
+
+        target = chart._legend_rects[3]
+        QTest.mouseMove(
+            chart,
+            QPoint(int(target.center().x()), int(target.center().y())),
+        )
+        self.assertEqual(hovered, ["Category 3"])
+
+        QTest.mouseMove(chart, QPoint(2, 2))
+        self.assertTrue(cleared)
+
+        chart.set_external_hover("Category 7")
+        self.assertEqual(chart._hover, 7)
+        self.assertEqual(hovered, ["Category 3"])
+        chart.clear_external_hover()
+        self.assertEqual(chart._hover, -1)
+
     def test_month_bar_click_emits_index(self) -> None:
         chart = SpendingRevenueChart()
         self.addCleanup(chart.deleteLater)

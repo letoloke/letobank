@@ -541,6 +541,10 @@ class MainWindow(QMainWindow):
         self.reports_window = window
         window.destroyed.connect(lambda _obj=None: setattr(self, "reports_window", None))
         window.changed.connect(self.refresh_all)
+        self.donut.categoryHovered.connect(window.hover_category)
+        self.donut.categoryHoverCleared.connect(window.clear_category_hover)
+        window.categoryHovered.connect(self.donut.set_external_hover)
+        window.categoryHoverCleared.connect(self.donut.clear_external_hover)
         window.show()
         window.raise_()
         window.activateWindow()

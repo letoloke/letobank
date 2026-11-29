@@ -5,9 +5,10 @@ from __future__ import annotations
 import calendar
 from datetime import date, timedelta
 
-from PySide6.QtCore import QDate, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QAction,
+    QBrush,
     QColor,
     QFontMetrics,
     QIcon,
@@ -51,6 +52,13 @@ VIEWS = ("table", "pie", "bar", "sankey")
 MODES = (("total", "Total"), ("time", "Time"))
 GROUPS = (("category", "Category"), ("payee", "Payee"), ("account", "Account"))
 TYPES = (("expense", "Expense"), ("income", "Income"))
+
+
+def _hover_brush() -> QBrush:
+    """A visible hover tint on top of the dark table/legend rows."""
+    color = QColor(C.ACCENT)
+    color.setAlpha(36)
+    return QBrush(color)
 
 
 def _month_bounds(reference: date) -> tuple[date, date]:
@@ -580,12 +588,15 @@ class ReportPieView(QWidget):
     """Donut with a readable amount/percentage legend beside it."""
 
     sliceActivated = Signal(int)
+    categoryHovered = Signal(str)
+    categoryHoverCleared = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        self._hover_row = -1
 
         self.donut = DonutChart()
         self.donut.show_legend = False
@@ -599,6 +610,8 @@ class ReportPieView(QWidget):
         self.legend.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.legend.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.legend.setAlternatingRowColors(True)
+        self.legend.setMouseTracking(True)
+        self.legend.viewport().setMouseTracking(True)
         header = self.legend.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
@@ -609,13 +622,18 @@ class ReportPieView(QWidget):
         layout.addWidget(self.legend, 2)
 
         self.donut.sliceActivated.connect(self.sliceActivated.emit)
+        self.donut.categoryHovered.connect(self._donut_hovered)
+        self.donut.categoryHoverCleared.connect(self._donut_hover_cleared)
         self.legend.cellClicked.connect(
             lambda row, _column: self.sliceActivated.emit(row)
         )
+        self.legend.cellEntered.connect(self._legend_entered)
+        self.legend.viewport().installEventFilter(self)
 
     def set_data(
         self, slices: list[Slice], total: float, empty_text: str = "No activity"
     ) -> None:
+        self._hover_row = -1
         self.donut.empty_text = empty_text
         self.donut.set_data(slices, total)
         self.legend.setRowCount(0)
@@ -637,6 +655,67 @@ class ReportPieView(QWidget):
             self.legend.setItem(row, 1, amount)
             self.legend.setItem(row, 2, percent)
 
+    def _row_for_name(self, name: str) -> int:
+        target = name.casefold()
+        for row in range(self.legend.rowCount()):
+            item = self.legend.item(row, 0)
+            if item is not None and item.text().casefold() == target:
+                return row
+        return -1
+
+    def _set_hover_row(self, row: int) -> None:
+        if row == self._hover_row:
+            return
+        for candidate in (self._hover_row, row):
+            if 0 <= candidate < self.legend.rowCount():
+                active = candidate == row
+                for column in range(self.legend.columnCount()):
+                    item = self.legend.item(candidate, column)
+                    if item is not None:
+                        item.setBackground(
+                            _hover_brush() if active else QBrush()
+                        )
+        self._hover_row = row
+
+    def _donut_hovered(self, name: str) -> None:
+        row = self._row_for_name(name)
+        if row >= 0:
+            self._set_hover_row(row)
+        self.categoryHovered.emit(name)
+
+    def _donut_hover_cleared(self) -> None:
+        self._set_hover_row(-1)
+        self.categoryHoverCleared.emit()
+
+    def _legend_entered(self, row: int, _column: int) -> None:
+        item = self.legend.item(row, 0)
+        if item is None:
+            return
+        self._set_hover_row(row)
+        self.donut.set_external_hover(item.text())
+        self.categoryHovered.emit(item.text())
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        try:
+            viewport = self.legend.viewport()
+        except RuntimeError:
+            return False
+        if obj is viewport and event.type() == QEvent.Type.Leave:
+            self._set_hover_row(-1)
+            self.donut.clear_external_hover()
+            self.categoryHoverCleared.emit()
+        return super().eventFilter(obj, event)
+
+    def highlight_category(self, name: str) -> None:
+        row = self._row_for_name(name)
+        if row >= 0:
+            self._set_hover_row(row)
+            self.donut.set_external_hover(name)
+
+    def clear_category_highlight(self) -> None:
+        self._set_hover_row(-1)
+        self.donut.clear_external_hover()
+
     @staticmethod
     def _swatch(color: str) -> QIcon:
         pixmap = QPixmap(12, 12)
@@ -648,6 +727,8 @@ class ReportsWindow(QMainWindow):
     """A HomeBank-style report window backed by the live database."""
 
     changed = Signal()
+    categoryHovered = Signal(str)
+    categoryHoverCleared = Signal()
 
     def __init__(self, store: DataStore, parent: QWidget | None = None):
         super().__init__(parent, Qt.WindowType.Window)
@@ -662,6 +743,7 @@ class ReportsWindow(QMainWindow):
         self._tool_buttons: dict[str, IconButton] = {}
         self._pie_labels: list[str] = []
         self._bar_labels: list[str] = []
+        self._hover_table_row = -1
 
         self._build_menus()
         self._build_ui()
@@ -921,6 +1003,8 @@ class ReportsWindow(QMainWindow):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setAlternatingRowColors(True)
+        self.table.setMouseTracking(True)
+        self.table.viewport().setMouseTracking(True)
         self.table.verticalHeader().setDefaultSectionSize(30)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -989,10 +1073,75 @@ class ReportsWindow(QMainWindow):
         self.pie_view.sliceActivated.connect(self._pie_slice_clicked)
         self.bar_total.barActivated.connect(self._bar_clicked)
         self.bar_time.monthActivated.connect(self._bar_clicked)
+        self.table.cellEntered.connect(self._table_cell_entered)
+        self.table.viewport().installEventFilter(self)
+        self.pie_view.categoryHovered.connect(self.categoryHovered.emit)
+        self.pie_view.categoryHoverCleared.connect(
+            self.categoryHoverCleared.emit
+        )
 
     def _pie_slice_clicked(self, index: int) -> None:
         if 0 <= index < len(self._pie_labels):
             self._chart_label_clicked(self._pie_labels[index])
+
+    def _table_row_for_label(self, label: str) -> int:
+        target = label.casefold()
+        for row in range(max(0, self.table.rowCount() - 1)):
+            item = self.table.item(row, 0)
+            if item is not None and item.text().casefold() == target:
+                return row
+        return -1
+
+    def _set_table_hover_row(self, row: int) -> None:
+        if row == self._hover_table_row:
+            return
+        for candidate in (self._hover_table_row, row):
+            if 0 <= candidate < self.table.rowCount():
+                active = candidate == row
+                for column in range(self.table.columnCount()):
+                    item = self.table.item(candidate, column)
+                    if item is not None:
+                        item.setBackground(
+                            _hover_brush() if active else QBrush()
+                        )
+        self._hover_table_row = row
+
+    def _table_cell_entered(self, row: int, _column: int) -> None:
+        if self.table.rowCount() == 0:
+            return
+        if row >= self.table.rowCount() - 1:
+            self._set_table_hover_row(-1)
+            self.categoryHoverCleared.emit()
+            return
+        item = self.table.item(row, 0)
+        if item is None:
+            return
+        self._set_table_hover_row(row)
+        self.categoryHovered.emit(item.text())
+
+    def hover_category(self, name: str) -> None:
+        """Highlight a category coming from the dashboard donut."""
+        if self._view == "table":
+            row = self._table_row_for_label(name)
+            if row >= 0:
+                self._set_table_hover_row(row)
+        elif self._view == "pie":
+            self.pie_view.highlight_category(name)
+
+    def clear_category_hover(self) -> None:
+        self._set_table_hover_row(-1)
+        if hasattr(self, "pie_view"):
+            self.pie_view.clear_category_highlight()
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        try:
+            viewport = self.table.viewport()
+        except RuntimeError:
+            return False
+        if obj is viewport and event.type() == QEvent.Type.Leave:
+            self._set_table_hover_row(-1)
+            self.categoryHoverCleared.emit()
+        return super().eventFilter(obj, event)
 
     def _bar_clicked(self, index: int) -> None:
         if 0 <= index < len(self._bar_labels):
@@ -1182,6 +1331,9 @@ class ReportsWindow(QMainWindow):
         button = self._tool_buttons.get(view)
         if button is not None and not button.isChecked():
             button.setChecked(True)
+        if hasattr(self, "_hover_table_row"):
+            self.clear_category_hover()
+            self.categoryHoverCleared.emit()
         self._update_hint()
 
     def _update_hint(self) -> None:
@@ -1200,6 +1352,7 @@ class ReportsWindow(QMainWindow):
 
     # ------------------------------------------------------------------- data
     def reload(self) -> None:
+        self.categoryHoverCleared.emit()
         accounts = self.store.accounts()
         current = self.account_combo.currentData()
         self.account_combo.blockSignals(True)
@@ -1348,6 +1501,7 @@ class ReportsWindow(QMainWindow):
         self, display_rows: list[tuple[str, str, float, float, float, float]]
     ) -> None:
         self._set_headers(["Group", "Expense", "Income", "Total"])
+        self._hover_table_row = -1
         self.table.setRowCount(len(display_rows) + 1)
         for index, (label, color, _amount, expense, income, total) in enumerate(
             display_rows
@@ -1380,6 +1534,7 @@ class ReportsWindow(QMainWindow):
 
     def _populate_time_table(self, months: list[MonthFlow]) -> None:
         self._set_headers(["Month", "Expense", "Income", "Total"])
+        self._hover_table_row = -1
         self.table.setRowCount(len(months) + 1)
         for index, flow in enumerate(months):
             item = QTableWidgetItem(f"{flow.label} {flow.year}")
