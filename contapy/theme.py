@@ -441,6 +441,18 @@ def stylesheet() -> str:
         width: 10px;
         height: 6px;
     }}
+    QDateEdit {{
+        padding-right: 24px;
+    }}
+    QDateEdit::drop-down {{
+        border: none;
+        width: 24px;
+    }}
+    QDateEdit::down-arrow {{
+        image: url("{chevron}");
+        width: 10px;
+        height: 6px;
+    }}
     QComboBox QAbstractItemView {{
         background: {C.POPUP_BG};
         color: {C.POPUP_TEXT};
