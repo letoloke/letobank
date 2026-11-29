@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 from PySide6.QtCore import (
     QDate,
@@ -40,6 +41,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -65,6 +67,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..branding import APP_NAME
+from ..backup import backup_setup
 from ..config import (
     ACCOUNT_COLUMNS,
     DEFAULT_FRAME_COLORS,
@@ -2019,6 +2022,7 @@ class PreferencesDialog(QDialog):
         self.changed_strip_order = False
         self.changed_account_columns = False
         self.changed_ledger_window = False
+        self.backed_up_path: Path | None = None
         self.setWindowTitle("Preferences")
         self.setModal(True)
         self.setMinimumWidth(520)
@@ -2261,6 +2265,14 @@ class PreferencesDialog(QDialog):
         open_button.setCursor(Qt.CursorShape.PointingHandCursor)
         open_button.clicked.connect(self._open_folder)
         buttons_row.addWidget(open_button)
+        backup_button = QPushButton("Back up setup…")
+        backup_button.setAutoDefault(False)
+        backup_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        backup_button.setToolTip(
+            "Save the database, settings and activity log as a zip"
+        )
+        backup_button.clicked.connect(self._backup_setup)
+        buttons_row.addWidget(backup_button)
         reset_button = QPushButton("Reset demo data")
         reset_button.setAutoDefault(False)
         reset_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2401,6 +2413,30 @@ class PreferencesDialog(QDialog):
             remember_ledger_window_mode(ledger_mode)
             self.changed_ledger_window = True
         super().accept()
+
+    def _backup_setup(self) -> None:
+        default = (
+            Path.home() / f"letobank-setup-{date.today().isoformat()}.zip"
+        )
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Back up LetoBank setup",
+            str(default),
+            "Zip archives (*.zip)",
+        )
+        if not path:
+            return
+        try:
+            self.backed_up_path = backup_setup(self.store, path)
+        except Exception as exc:  # pragma: no cover - surfaced to the user
+            QMessageBox.critical(self, "Backup failed", str(exc))
+            return
+        QMessageBox.information(
+            self,
+            "Backup saved",
+            "Saved the database, settings and activity log to:\n"
+            f"{self.backed_up_path}",
+        )
 
     def _open_folder(self) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.store.path.parent)))

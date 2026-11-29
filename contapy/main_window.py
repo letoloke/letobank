@@ -962,6 +962,9 @@ class MainWindow(QMainWindow):
             self._record_activity("Restored demo data")
             self.refresh_all()
             self.show_toast("Demo data restored")
+        if dialog.backed_up_path is not None:
+            self._record_activity("Backed up setup", str(dialog.backed_up_path))
+            self.show_toast(f"Backup saved: {dialog.backed_up_path.name}")
         if dialog.changed_date_format:
             self._record_activity("Changed date format", date_format_choice())
             set_date_format(date_format_choice())
