@@ -102,6 +102,38 @@ def startup_database(cli_path: str | None = None) -> Path:
     return default_db_path()
 
 
+def _dispose_windows(app: QApplication) -> None:
+    """Delete leftover widgets while the QApplication is still alive.
+
+    PySide6 6.12 on Python 3.14 can segfault in ``QObject::~QObject`` during
+    interpreter shutdown: it destroys the QApplication first and then walks
+    every wrapped object, including widgets whose C++ side is already gone.
+    Deleting the top-level widgets here avoids that teardown path. Everything
+    the app needs to persist has already been written by ``closeEvent``.
+
+    Deletion goes through ``deleteLater`` on purpose: forcing the C++ object
+    away with ``shiboken6.delete`` can itself segfault on a window with many
+    Python-held child widgets.
+    """
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    # A theme rebuild keeps its replacement window reachable from the app.
+    try:
+        del app._contapy_main_window  # type: ignore[attr-defined]
+    except AttributeError:
+        pass
+    for widget in list(app.topLevelWidgets()):
+        try:
+            # The main window already ran closeEvent; don't run it twice.
+            if widget.isVisible():
+                widget.close()
+            widget.deleteLater()
+        except RuntimeError:
+            continue
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(list(sys.argv[1:] if argv is None else argv))
 
@@ -170,10 +202,14 @@ def main(argv: list[str] | None = None) -> int:
             app.quit()
 
         QTimer.singleShot(450, capture)
-        return app.exec()
+        code = app.exec()
+        _dispose_windows(app)
+        return code
 
     window.show()
-    return app.exec()
+    code = app.exec()
+    _dispose_windows(app)
+    return code
 
 
 if __name__ == "__main__":
