@@ -60,6 +60,32 @@ class ChartSignalTests(unittest.TestCase):
 
         self.assertEqual(clicked, [0])
 
+    def test_donut_legend_click_emits_index(self) -> None:
+        chart = DonutChart()
+        self.addCleanup(chart.deleteLater)
+        chart.resize(440, 420)
+        chart.show()
+        chart.set_data(
+            [
+                Slice(f"Category {index}", 10, "#7aa2f7", 0.1)
+                for index in range(10)
+            ],
+            100,
+        )
+        QTest.qWait(50)
+        clicked: list[int] = []
+        chart.sliceActivated.connect(clicked.append)
+
+        self.assertEqual(len(chart._legend_rects), 10)
+        target = chart._legend_rects[6]
+        QTest.mouseClick(
+            chart,
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(int(target.center().x()), int(target.center().y())),
+        )
+
+        self.assertEqual(clicked, [6])
+
     def test_month_bar_click_emits_index(self) -> None:
         chart = SpendingRevenueChart()
         self.addCleanup(chart.deleteLater)

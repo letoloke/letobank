@@ -463,7 +463,9 @@ class DonutChart(QWidget):
                 item = self.slices[index]
                 QToolTip.showText(
                     event.globalPosition().toPoint(),
-                    f"{item.name}\n{money(item.amount)} · {item.percent * 100:.1f}%",
+                    f"{item.name}\n{money(item.amount)} · "
+                    f"{item.percent * 100:.1f}%\n"
+                    "Click to view transactions",
                     self,
                 )
                 self.setCursor(Qt.CursorShape.PointingHandCursor)
