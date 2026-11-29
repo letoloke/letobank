@@ -114,7 +114,7 @@ FALLBACK_TOKENS: dict[str, str] = {
     "CATEGORY_TEXT": "#b8b8b8",
     "CATEGORY_MUTED": "#7f7f7f",
     "RECONCILED": "#3f8f7a",
-    "CLEARED": "#171b18",
+    "CLEARED": "#161a18",
     "FUTURE": "#6aa2d8",
     "CALENDAR_FG": "#e8f2df",
     "AMOUNT": "#c9c9c9",
@@ -671,7 +671,7 @@ def donut_from_categories(category_colors: dict[str, str]) -> list[str]:
 # ------------------------------------------------------------- public loading
 def _from_colors(colors: dict[str, str], source: str) -> Palette:
     tokens = tokens_from_colors(colors)
-    tokens.setdefault("CLEARED", "#171b18")
+    tokens.setdefault("CLEARED", "#161a18")
     categories = categories_from_colors(colors, tokens)
     return Palette(
         _mode(colors),
@@ -773,7 +773,7 @@ def _letobank_cli() -> Palette:
             "CATEGORY_TEXT": "#aab6c4",
             "CATEGORY_MUTED": "#6b7887",
             "RECONCILED": "#58c98a",
-            "CLEARED": "#58c98a",
+            "CLEARED": "#161a18",
             "FUTURE": "#7aa2f7",
             "CALENDAR_FG": "#04181b",
             "AMOUNT": "#aab6c4",

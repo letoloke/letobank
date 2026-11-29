@@ -35,7 +35,7 @@ CATEGORY_COLORS = dict(_PALETTE.category_colors)
 DONUT_COLORS = list(_PALETTE.donut_colors)
 
 # Cleared transactions keep a fixed colour regardless of the selected theme.
-CLEARED = "#171b18"
+CLEARED = "#161a18"
 
 
 def chart_color(color: str, index: int = 0) -> str:
