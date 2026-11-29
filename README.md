@@ -499,6 +499,16 @@ environment, database and config:
 ./uninstall.sh
 ```
 
+For a full removal too, run:
+
+```bash
+./uninstall.sh --purge
+```
+
+It asks before deleting `~/.local/share/contapy` (database, activity log and
+backups) and `~/.config/contapy` (settings and saved themes). The repository
+folder itself is left for you to delete.
+
 ### Windows
 
 The **Windows build** GitHub Actions workflow publishes a ready-to-run
@@ -520,6 +530,10 @@ build_windows.bat
 ```
 
 The bundle is written to `dist\LetoBank\LetoBank.exe`.
+
+To uninstall, close LetoBank and double-click **`Uninstall LetoBank.bat`** in
+the app folder. It asks whether to also delete your database and settings, then
+removes the folder. There is no Windows installer or registry entry.
 
 ### Switching databases
 

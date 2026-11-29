@@ -11,7 +11,9 @@ a = Analysis(
     ["main.py"],
     pathex=[],
     binaries=[],
-    datas=[("contapy/assets", "contapy/assets")],
+    datas=[
+        ("contapy/assets", "contapy/assets"),
+    ],
     hiddenimports=["pypdf", "segno"],
     hookspath=[],
     hooksconfig={},
@@ -50,3 +52,11 @@ coll = COLLECT(
     upx_exclude=[],
     name="LetoBank",
 )
+
+# PyInstaller puts data files under _internal. Keep the uninstaller visible
+# next to LetoBank.exe so a regular user can double-click it.
+import shutil
+from pathlib import Path
+
+bundle = Path(DISTPATH) / "LetoBank"
+shutil.copy2("Uninstall LetoBank.bat", bundle / "Uninstall LetoBank.bat")
