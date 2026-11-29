@@ -96,7 +96,11 @@ from ..config import (
     theme_choice,
     theme_snapshot,
 )
-from ..omarchy import base_category_color
+from ..omarchy import (
+    base_category_color,
+    set_category_color_overrides,
+    theme_category_color,
+)
 from ..dates import DATE_FORMATS, qt_date_format
 from ..db import DataStore, with_transfer_tag
 from ..models import (
@@ -1024,6 +1028,7 @@ class TransactionDialog(QDialog):
             QPushButton[typeTab="true"]:checked {{
                 background: {C.TAB_ACTIVE_BG};
                 color: {C.TEXT};
+                font-weight: {role_weight("emphasis")};
             }}
             """
         )
@@ -2439,7 +2444,7 @@ FONT_ROLE_ROWS: tuple[tuple[str, str, str], ...] = (
     (
         "emphasis",
         "Emphasis",
-        "Grand totals, primary buttons and key figures",
+        "Grand totals, primary buttons, the active transaction type tab and key figures",
     ),
 )
 
@@ -3472,6 +3477,21 @@ class CategoryTransactionsDialog(QDialog):
         return "Open"
 
 
+class _CategoryTree(QTreeWidget):
+    """Category tree that hands internal drag-and-drop drops to the dialog."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.move_handler = None
+
+    def dropEvent(self, event):  # noqa: N802
+        if self.move_handler is not None:
+            self.move_handler(self, event)
+            event.ignore()
+            return
+        super().dropEvent(event)
+
+
 class CategoriesDialog(QDialog):
     """Manage categories, their subcategories and transaction counts."""
 
@@ -3510,6 +3530,7 @@ class CategoriesDialog(QDialog):
 
         self.sort_combo = QComboBox()
         self.sort_combo.addItem("Alphabetical", "alpha")
+        self.sort_combo.addItem("Manual (drag to reorder)", "manual")
         self.sort_combo.addItem("Most transactions", "count_desc")
         self.sort_combo.addItem("Fewest transactions", "count_asc")
         self.sort_combo.setFont(font(12, 400))
@@ -3553,6 +3574,10 @@ class CategoriesDialog(QDialog):
         self.transactions_button.setToolTip(
             "Show the transactions filed under the selected category"
         )
+        self.color_button = QPushButton("Color…")
+        self.color_button.setToolTip(
+            "Change the selected category's tag color"
+        )
         self.delete_button = QPushButton("Delete")
         self.delete_button.setToolTip(
             "Delete the selected categories (Del)"
@@ -3562,6 +3587,7 @@ class CategoriesDialog(QDialog):
             self.new_button,
             self.edit_button,
             self.transactions_button,
+            self.color_button,
             self.delete_button,
             close,
         ):
@@ -3571,12 +3597,14 @@ class CategoriesDialog(QDialog):
         self.new_button.clicked.connect(self.new_category)
         self.edit_button.clicked.connect(self.edit_category)
         self.transactions_button.clicked.connect(self.show_transactions)
+        self.color_button.clicked.connect(self.change_color)
         self.delete_button.clicked.connect(self.delete_category)
         close.setAutoDefault(False)
         close.clicked.connect(self.accept)
         button_row.addWidget(self.new_button)
         button_row.addWidget(self.edit_button)
         button_row.addWidget(self.transactions_button)
+        button_row.addWidget(self.color_button)
         button_row.addWidget(self.delete_button)
         button_row.addStretch(1)
         button_row.addWidget(close)
@@ -3586,7 +3614,8 @@ class CategoriesDialog(QDialog):
 
     # ------------------------------------------------------------------ rows
     def _make_listing(self) -> QTreeWidget:
-        listing = QTreeWidget()
+        listing = _CategoryTree()
+        listing.move_handler = self._handle_category_drop
         listing.setColumnCount(2)
         listing.setHeaderLabels(["Category", "Transactions"])
         listing.headerItem().setTextAlignment(
@@ -3599,6 +3628,11 @@ class CategoriesDialog(QDialog):
         listing.setRootIsDecorated(True)
         listing.setAllColumnsShowFocus(True)
         listing.setExpandsOnDoubleClick(False)
+        listing.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        listing.setDefaultDropAction(Qt.DropAction.MoveAction)
+        listing.setDragEnabled(True)
+        listing.setAcceptDrops(True)
+        listing.setDropIndicatorShown(True)
         listing.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
         )
@@ -3639,6 +3673,148 @@ class CategoriesDialog(QDialog):
     def _sort_changed(self, _index: int) -> None:
         selected = self._selected_category()
         self._reload_list(select_id=selected.id if selected is not None else None)
+
+    def _has_children(self, category_id: int) -> bool:
+        return any(
+            category.parent_id == category_id
+            for category in self.store.categories()
+        )
+
+    def _handle_category_drop(self, tree: QTreeWidget, event) -> None:
+        items = tree.selectedItems()
+        if len(items) != 1:
+            return
+        dragged_id = items[0].data(0, Qt.ItemDataRole.UserRole)
+        if dragged_id is None:
+            return
+        target_item = tree.itemAt(event.position().toPoint())
+        target_id = (
+            target_item.data(0, Qt.ItemDataRole.UserRole)
+            if target_item is not None
+            else None
+        )
+        position = tree.dropIndicatorPosition()
+        if (
+            target_id is None
+            or position == QAbstractItemView.DropIndicatorPosition.OnViewport
+        ):
+            mode = "end"
+        elif position == QAbstractItemView.DropIndicatorPosition.OnItem:
+            mode = "on"
+        elif position == QAbstractItemView.DropIndicatorPosition.AboveItem:
+            mode = "above"
+        else:
+            mode = "below"
+        self._move_category(
+            int(dragged_id),
+            int(target_id) if target_id is not None else None,
+            mode,
+        )
+
+    def _move_category(
+        self, dragged_id: int, target_id: int | None, position: str
+    ) -> bool:
+        categories = {
+            category.id: category for category in self.store.categories()
+        }
+        dragged = categories.get(dragged_id)
+        if dragged is None:
+            return False
+        if target_id is not None and target_id == dragged_id:
+            return False
+        target = categories.get(target_id) if target_id is not None else None
+
+        if position == "on":
+            if target is None:
+                return False
+            if target.parent_id is not None:
+                self._warn(
+                    ValueError(
+                        "Subcategories cannot have their own subcategories."
+                    )
+                )
+                return False
+            new_parent = target.id
+        elif position in ("above", "below"):
+            if target is None:
+                return False
+            if target.parent_id == dragged.id:
+                self._warn(
+                    ValueError(
+                        "A category cannot be placed next to its own subcategory."
+                    )
+                )
+                return False
+            new_parent = target.parent_id
+        else:
+            new_parent = None
+            target = None
+
+        if self._has_children(dragged.id) and new_parent is not None:
+            self._warn(
+                ValueError(
+                    "Move its subcategories out first; only two levels are supported."
+                )
+            )
+            return False
+
+        if dragged.parent_id != new_parent:
+            self.store.update_category(
+                dragged.id,
+                dragged.name,
+                dragged.kind,
+                new_parent,
+                color=dragged.color,
+            )
+
+        siblings = [
+            category
+            for category in self.store.categories()
+            if category.kind == dragged.kind
+            and category.parent_id == new_parent
+            and category.id != dragged.id
+        ]
+        sort_mode = self.sort_combo.currentData() or "alpha"
+        counts = self.store.category_transaction_counts()
+
+        def order_key(category: Category):
+            if sort_mode == "manual":
+                return (
+                    category.sort_order,
+                    category.name.casefold(),
+                    category.id,
+                )
+            if sort_mode == "alpha":
+                return (category.name.casefold(), category.id)
+            direct, total = counts.get(category.id, (0, 0))
+            value = total if category.parent_id is None else direct
+            if sort_mode == "count_asc":
+                return (value, category.name.casefold(), category.id)
+            return (-value, category.name.casefold(), category.id)
+
+        siblings.sort(key=order_key)
+        ordered = [category.id for category in siblings]
+        if target is not None and position in ("above", "below"):
+            index = (
+                ordered.index(target.id)
+                if target.id in ordered
+                else len(ordered)
+            )
+            if position == "below":
+                index += 1
+            ordered.insert(index, dragged.id)
+        else:
+            ordered.append(dragged.id)
+        self.store.set_category_order(ordered)
+
+        self.changed = True
+        manual_index = self.sort_combo.findData("manual")
+        if manual_index >= 0 and self.sort_combo.currentIndex() != manual_index:
+            self.sort_combo.blockSignals(True)
+            self.sort_combo.setCurrentIndex(manual_index)
+            self.sort_combo.blockSignals(False)
+        self._reload_list(select_id=dragged.id)
+        return True
 
     def _capture_expanded(self) -> set[int]:
         ids: set[int] = set()
@@ -3703,6 +3879,12 @@ class CategoriesDialog(QDialog):
             value = total if is_parent else direct
             if sort_mode == "alpha":
                 return (category.name.casefold(), category.id)
+            if sort_mode == "manual":
+                return (
+                    category.sort_order,
+                    category.name.casefold(),
+                    category.id,
+                )
             if sort_mode == "count_asc":
                 return (value, category.name.casefold(), category.id)
             return (-value, category.name.casefold(), category.id)
@@ -3825,7 +4007,7 @@ class CategoriesDialog(QDialog):
     ) -> QTreeWidgetItem:
         item = QTreeWidgetItem()
         pixmap = QPixmap(12, 12)
-        pixmap.fill(QColor(category.color))
+        pixmap.fill(QColor(theme_category_color(category.name, category.color)))
         item.setIcon(0, QIcon(pixmap))
         item.setText(0, category.name)
         item.setText(1, str(count))
@@ -3872,6 +4054,7 @@ class CategoriesDialog(QDialog):
         selected = self._selected_categories()
         self.edit_button.setEnabled(len(selected) == 1)
         self.transactions_button.setEnabled(len(selected) == 1)
+        self.color_button.setEnabled(len(selected) == 1)
         self.delete_button.setEnabled(bool(selected))
 
     # ------------------------------------------------------------ keyboard
@@ -3952,6 +4135,7 @@ class CategoriesDialog(QDialog):
         category = self._selected_category()
         if category is None:
             return
+        old_name = category.name
         dialog = CategoryDialog(self.store, category, parent=self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
@@ -3961,6 +4145,34 @@ class CategoriesDialog(QDialog):
         except ValueError as error:
             self._warn(error)
             return
+        if old_name != name:
+            overrides = category_color_overrides()
+            if old_name in overrides:
+                overrides[name] = overrides.pop(old_name)
+                remember_category_colors(overrides)
+                set_category_color_overrides(overrides)
+        self.changed = True
+        self._reload_list(select_id=category.id)
+
+    def change_color(self) -> None:
+        category = self._selected_category()
+        if category is None:
+            return
+        current = theme_category_color(category.name, category.color)
+        chosen = QColorDialog.getColor(
+            QColor(current), self, f"Color for {category.name}"
+        )
+        if not chosen.isValid():
+            return
+        overrides = category_color_overrides()
+        base = base_category_color(category.name, category.color)
+        color = chosen.name()
+        if color.lower() == base.lower():
+            overrides.pop(category.name, None)
+        else:
+            overrides[category.name] = color
+        remember_category_colors(overrides)
+        set_category_color_overrides(overrides)
         self.changed = True
         self._reload_list(select_id=category.id)
 
@@ -4025,6 +4237,15 @@ class CategoriesDialog(QDialog):
         )
         for category in ordered:
             self.store.delete_category(category.id)
+        overrides = category_color_overrides()
+        removed_override = False
+        for category in selected:
+            if category.name in overrides:
+                overrides.pop(category.name, None)
+                removed_override = True
+        if removed_override:
+            remember_category_colors(overrides)
+            set_category_color_overrides(overrides)
         self.changed = True
         self._reload_list()
 

@@ -18,7 +18,7 @@ The account **Ledger**, the **Transaction editor**, the **Reports** window and t
 
 ![LetoBank transaction editor](screenshots/transaction.png)
 
-The editor follows HomeBank's transaction dialog: **Expense / Income / Transfer** tabs, date and signed amount with currency code, account, payment mode, number, payee, category, status icons, memo and tags. Payee, category, payment and tags are editable with type-to-search completion. Typed text is kept unless it exactly matches an existing value; partial suggestions are applied only when you explicitly pick one, so a new payee or category is not silently replaced. The category field keeps the cursor at the insertion point without selecting its text, so typing continues to append even when autocomplete finds no match. A transaction can also be split across multiple categories with the **Split…** row.
+The editor follows HomeBank's transaction dialog: **Expense / Income / Transfer** tabs, date and signed amount with currency code, account, payment mode, number, payee, category, status icons, memo and tags. The active tab uses the **emphasis** weight from Visuals. Payee, category, payment and tags are editable with type-to-search completion. Typed text is kept unless it exactly matches an existing value; partial suggestions are applied only when you explicitly pick one, so a new payee or category is not silently replaced. The category field keeps the cursor at the insertion point without selecting its text, so typing continues to append even when autocomplete finds no match. A transaction can also be split across multiple categories with the **Split…** row.
 
 Keyboard-first behaviour:
 
@@ -216,16 +216,29 @@ transactions assigned to each: parents show the total including their
 subcategories (the tooltip gives the direct count), while children show their
 own count. Split transactions count once per transaction, even when their
 allocations span several subcategories. Use **Expand all** / **Collapse all**
-to change the tree, and the sort menu to order by name, most transactions or
-fewest transactions. The search box beside the tabs filters both trees by
-category name or `Parent : Child` full name; **Ctrl+F** focuses it. Add, edit and delete categories, and give any
+to change the tree, and the sort menu to order by name, **Manual (drag to
+reorder)**, most transactions or fewest transactions. The search box beside the
+tabs filters both trees by category name or `Parent : Child` full name; **Ctrl+F**
+focuses it. Add, edit and delete categories, and give any
 of them subcategories — HomeBank style, two levels deep. Subcategories show
 everywhere as **Parent : Child** (the transaction editor's category field, the
-ledger, CSV export), inherit their parent's colour, and must share its type.
+ledger, CSV export), inherit their parent's colour unless overridden, and must
+share its type.
 
+- **Drag and drop** a category onto another to make it a subcategory, or
+  between rows to reorder siblings. Dropping a child between top-level rows
+  promotes it back to top level. The manager switches to **Manual** order and
+  saves the result; only two levels are allowed, and a category that already
+  has subcategories cannot be nested under another.
+- **Color…** changes the selected category's tag color. The choice is stored
+  with the category color overrides, so the tree swatch, donut/pie/bar charts,
+  reports, ledger category chips and budgets all update. The same color appears
+  in the Visuals dialog, and choosing the theme color again removes the
+  override.
 - Categories and their subcategories are listed **alphabetically** (case
-  insensitive) in the manager, every category picker, the budgets window and
-  the reports. Subcategories stay grouped under their parent.
+  insensitive) by default in the manager, every category picker, the budgets
+  window and the reports; choose **Manual** to keep a dragged order.
+  Subcategories stay grouped under their parent.
 - **New…** adds a category of the active tab's type; picking a parent makes it a
   subcategory. Selecting a row first pre-fills that row as the parent, so adding
   a subcategory is one click. Editing a category moves it to the matching tab if
@@ -412,7 +425,7 @@ can be hidden from **View → Budgets Panel**.
 - **Spending donut** — top ten expense categories plus *Other*, drawn with `QPainter`. Switch the footer to **Income** for the top ten income categories, change periods from the same footer, and pick **Donut**, **Pie** or **Bars** as the chart style (remembered). The category legend sits below the chart in up to two columns. Hover a slice/bar for the category, amount and share; click a slice, bar or legend row to open that category's transaction list for the selected chart period.
 - **Spending & Revenue bars** — twelve months of income above zero and spending below, with the exact plotting style of the reference (green up, red down, 100k grid, year tag). Hover a month for income, spending and net; click a month to open it in the Reports window. When the charts row gets too narrow, Spending & Revenue hides so Top Spending stays readable, and returns when the window widens.
 - **Scheduled strip** — Scheduled lists upcoming bills; Future and Remind are filtered views of the ledger (posted future-dated transactions and reminder-flagged transactions), just like HomeBank. **Remind** is the default tab; **Preferences → Tabs** sets the first/second/third order, and the first tab is the one shown. Scheduled rows have working **Skip**, **Edit & Post** and **Post** actions; ledger rows open the account ledger. The bottom area is split horizontally, with a compact **Budgets** panel on the right.
-- **Visuals** — the toolbar palette button opens a live-preview dialog for the font family, **body/heading/emphasis** weights, panel frame colors (theme, one color for all, or per panel), and per-category colors. The category list can be sorted by amount, usage count or name; changes apply immediately and are remembered. See **Theme** below for saving the whole look as a named preset.
+- **Visuals** — the toolbar palette button opens a live-preview dialog for the font family, **body/heading/emphasis** weights (the active Expense/Income/Transfer tab uses **emphasis**), panel frame colors (theme, one color for all, or per panel), and per-category colors. The category list can be sorted by amount, usage count or name; changes apply immediately and are remembered. See **Theme** below for saving the whole look as a named preset.
 - **Reference chrome** — the File/Edit/View/Manage/Transactions/Reports/Tools/Help menu, icon shortcut toolbar, account footer tools, filter flyout, and the “Your accounts” status row.
 - **Window-name badges** — every main window and dialog shows its internal class name in a small top-right badge: **MainWindow**, **LedgerWindow · Checking**, **ReportsWindow**, **BudgetWindow**, **CategoriesDialog**, **TemplateDialog**, and so on. Click a badge to copy that name; it is not stored in the database.
 
@@ -434,7 +447,7 @@ The demo figures are aligned to the reference: last 30 days **$167,248.99**, rec
 - **Budgets window** — monthly per-category expense budgets with progress bars, remaining/over amounts, month navigation, a configurable day-of-month period start and six-month trend charts that zoom into a larger dialog; the dashboard embeds a compact version beside the scheduled strip.
 - **Payee manager** — registered payees with posted/scheduled counts, unique names, optional notes, safe rename propagation and reassignment-before-delete for linked transactions.
 - **Automatic assignment rules** — a rules manager with multiple conditions combined with ANY/ALL (memo/payee search, case-sensitive and regex matching, optional amount filters with AND/OR) and one shared Assignments set (payee, category, payment, tags and notes, each with overwrite-or-fill-empty behavior); rules run on newly added and imported transactions.
-- **Subcategories** — a category manager with separate Expense/Income tabs, a parent/child tree, per-category transaction counts, expand/collapse and name/count sorting, add/edit/delete, per-category transaction lists with search, click-to-sort columns, inline transaction editing, subcategory roll-up and an **Include voided** toggle (voided rows are hidden by default), two-level `Parent : Child` categories everywhere (editor, ledger, CSV import/export), and roll-ups in the donut, report charts and budgets.
+- **Subcategories** — a category manager with separate Expense/Income tabs, a parent/child tree, per-category transaction counts, expand/collapse and name/count/**manual** sorting, drag-and-drop to reparent or reorder categories, a **Color…** action for the selected category's tag color, add/edit/delete, per-category transaction lists with search, click-to-sort columns, inline transaction editing, subcategory roll-up and an **Include voided** toggle (voided rows are hidden by default), two-level `Parent : Child` categories everywhere (editor, ledger, CSV import/export), and roll-ups in the donut, report charts and budgets.
 - Schedule one-off bills; post or skip them from the home strip.
 - Mark posted transactions as cleared, reconciled, remind, flagged or voided; these drive the home balance columns and Future/Remind lists. Voided transactions are kept for the audit trail but ignored by balances and reports.
 - SQLite persistence (no server, no account, no telemetry).

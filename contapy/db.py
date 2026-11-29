@@ -1121,6 +1121,15 @@ class DataStore:
         )
         self.conn.commit()
 
+    def set_category_order(self, category_ids: list[int]) -> None:
+        """Persist a manual order for sibling categories."""
+        for order, category_id in enumerate(category_ids):
+            self.conn.execute(
+                "UPDATE categories SET sort_order=? WHERE id=?",
+                (order, category_id),
+            )
+        self.conn.commit()
+
     def delete_category(self, category_id: int) -> int:
         """Remove a category, moving its transactions to the parent.
 
