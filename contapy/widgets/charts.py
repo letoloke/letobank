@@ -263,6 +263,7 @@ class DonutChart(QWidget):
         self.show_legend = True
         self._style = "donut"
         self._hover = -1
+        self._isolated: int | None = None
         self._center = QPointF(0, 0)
         self._radius = 0.0
         self._inner = 0.0
@@ -284,6 +285,7 @@ class DonutChart(QWidget):
         ]
         self.total = total
         self._hover = -1
+        self._isolated = None
         self.update()
 
     def set_style(self, style: str) -> None:
@@ -356,7 +358,8 @@ class DonutChart(QWidget):
             span = item.percent * 360.0
             if span <= 0:
                 continue
-            if index == self._hover:
+            focused = self._isolated is None or index == self._isolated
+            if index == self._hover and focused:
                 color = QColor(item.color).lighter(112)
                 draw_radius = radius + 2
                 rect = QRectF(
@@ -368,6 +371,8 @@ class DonutChart(QWidget):
             else:
                 color = QColor(item.color)
                 rect = outer
+            if self._isolated is not None and index != self._isolated:
+                color.setAlpha(55)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(color)
             p.drawPie(rect, int(round(angle * 16)), int(round(-span * 16)))
@@ -377,6 +382,47 @@ class DonutChart(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(C.PANEL))
             p.drawEllipse(QPointF(cx, cy), self._inner, self._inner)
+            self._paint_center_readout(p, cx, cy)
+
+    def _paint_center_readout(
+        self, p: QPainter, cx: float, cy: float
+    ) -> None:
+        index = self._isolated if self._isolated is not None else self._hover
+        if index is None or not (0 <= index < len(self.slices)):
+            return
+        inner = self._inner
+        if inner < 18:
+            return
+        item = self.slices[index]
+        width = inner * 1.65
+        name_font = font(11, 600)
+        amount_font = font(13, 600)
+        percent_font = font(10, 400)
+        metrics = QFontMetrics(name_font)
+        name = metrics.elidedText(
+            item.name, Qt.TextElideMode.ElideRight, int(width)
+        )
+        p.setFont(name_font)
+        p.setPen(QColor(C.TEXT))
+        p.drawText(
+            QRectF(cx - width / 2, cy - 23, width, 15),
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
+            name,
+        )
+        p.setFont(amount_font)
+        p.setPen(QColor(C.TITLE))
+        p.drawText(
+            QRectF(cx - width / 2, cy - 7, width, 18),
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
+            money_short(item.amount),
+        )
+        p.setFont(percent_font)
+        p.setPen(QColor(C.MUTED))
+        p.drawText(
+            QRectF(cx - width / 2, cy + 14, width, 12),
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
+            f"{item.percent * 100:.1f}%",
+        )
 
     def _paint_bars(self, p: QPainter, width: float, chart_h: float) -> None:
         count = len(self.slices)
@@ -394,8 +440,12 @@ class DonutChart(QWidget):
             bar_h = plot_h * item.percent / max_percent
             rect = QRectF(x, base_y - bar_h, bar_w, bar_h)
             color = QColor(item.color)
-            if index == self._hover:
+            if index == self._hover and (
+                self._isolated is None or index == self._isolated
+            ):
                 color = color.lighter(115)
+            if self._isolated is not None and index != self._isolated:
+                color.setAlpha(55)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(color)
             p.drawRoundedRect(rect, 2, 2)
@@ -419,13 +469,27 @@ class DonutChart(QWidget):
             row = index % rows
             x = column * col_w + 8
             y = top + row * row_h
-            self._legend_rects.append(
-                QRectF(x, y, max(40.0, col_w - 16), row_h)
-            )
+            rect = QRectF(x, y, max(40.0, col_w - 16), row_h)
+            self._legend_rects.append(rect)
+            isolated = index == self._isolated
+            hovered = index == self._hover
+            if isolated:
+                p.fillRect(rect, QColor(C.ROW_SELECTED))
+            dot_color = QColor(item.color)
+            if self._isolated is not None and not isolated:
+                dot_color.setAlpha(90)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(item.color))
+            p.setBrush(dot_color)
             p.drawEllipse(QPointF(x + 7, y + row_h / 2), 5.5, 5.5)
-            p.setPen(QColor(C.TEXT if index == self._hover else C.TEXT_SOFT))
+            if isolated:
+                text_color = QColor(C.ACCENT)
+            elif hovered:
+                text_color = QColor(C.TEXT)
+            elif self._isolated is not None:
+                text_color = QColor(C.MUTED_DARK)
+            else:
+                text_color = QColor(C.TEXT_SOFT)
+            p.setPen(text_color)
             p.setFont(legend_font)
             text_width = int(max(20.0, col_w - 40))
             label = metrics.elidedText(
@@ -472,18 +536,27 @@ class DonutChart(QWidget):
         return index if index >= 0 else self._legend_at(pos)
 
     def mouseMoveEvent(self, event):  # noqa: N802
-        index = self._hover_at(event.position())
+        pos = event.position()
+        index = self._hover_at(pos)
         if index != self._hover:
             self._hover = index
             self.update()
             if index >= 0:
                 item = self.slices[index]
                 self.categoryHovered.emit(item.name)
+                legend = self._legend_at(pos)
+                if legend >= 0:
+                    if legend == self._isolated:
+                        hint = "Click to restore all categories"
+                    else:
+                        hint = "Click to isolate"
+                    hint += " · double-click for transactions"
+                else:
+                    hint = "Click to view transactions"
                 QToolTip.showText(
                     event.globalPosition().toPoint(),
                     f"{item.name}\n{money(item.amount)} · "
-                    f"{item.percent * 100:.1f}%\n"
-                    "Click to view transactions",
+                    f"{item.percent * 100:.1f}%\n{hint}",
                     self,
                 )
                 self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -495,10 +568,29 @@ class DonutChart(QWidget):
 
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
-            index = self._hover_at(event.position())
-            if index >= 0:
-                self.sliceActivated.emit(index)
+            pos = event.position()
+            legend = self._legend_at(pos)
+            if legend >= 0:
+                self._toggle_isolate(legend)
+            else:
+                index = self._slice_at(pos)
+                if index >= 0:
+                    self.sliceActivated.emit(index)
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            index = self._legend_at(event.position())
+            if index >= 0:
+                self._isolated = None
+                self.update()
+                self.sliceActivated.emit(index)
+                return
+        super().mouseDoubleClickEvent(event)
+
+    def _toggle_isolate(self, index: int) -> None:
+        self._isolated = None if self._isolated == index else index
+        self.update()
 
     def leaveEvent(self, event):  # noqa: N802
         self._hover = -1
@@ -515,6 +607,7 @@ class SpendingRevenueChart(QWidget):
         super().__init__(parent)
         self.flows: list[MonthFlow] = []
         self._hover = -1
+        self._pinned = -1
         self._plot = QRectF()
         self._slot = 0.0
         self.setMouseTracking(True)
@@ -524,6 +617,7 @@ class SpendingRevenueChart(QWidget):
     def set_data(self, flows: list[MonthFlow]) -> None:
         self.flows = flows
         self._hover = -1
+        self._pinned = -1
         self.update()
 
     def _range(self) -> tuple[float, float, float]:
@@ -620,6 +714,10 @@ class SpendingRevenueChart(QWidget):
             p.setPen(QColor(C.MUTED))
             p.drawText(plot, Qt.AlignmentFlag.AlignCenter, "No activity in this period")
 
+        active = self._hover if self._hover >= 0 else self._pinned
+        if 0 <= active < len(self.flows):
+            self._paint_readout(p, active, plot, slot)
+
         # Year tag in the upper-left corner of the plot.
         p.setFont(font(12, 400))
         p.setPen(QColor(C.MUTED_DARK))
@@ -629,6 +727,62 @@ class SpendingRevenueChart(QWidget):
             str(self.flows[-1].year),
         )
         p.end()
+
+    def _paint_readout(
+        self,
+        p: QPainter,
+        index: int,
+        plot: QRectF,
+        slot: float,
+    ) -> None:
+        flow = self.flows[index]
+        cx = plot.left() + slot * (index + 0.5)
+        p.setPen(QPen(QColor(C.ACCENT), 1, Qt.PenStyle.DashLine))
+        p.drawLine(QPointF(cx, plot.top()), QPointF(cx, plot.bottom()))
+
+        panel_w = min(178.0, max(132.0, plot.width() - 16))
+        panel_h = 84.0
+        x = plot.right() - panel_w - 6
+        if x < plot.left() + 6:
+            x = plot.left() + 6
+        y = plot.top() + 6
+        pinned = self._pinned == index
+        border = C.ACCENT if pinned else C.BORDER
+        fill = QColor(C.INPUT_BG)
+        fill.setAlpha(255)
+        p.setPen(QPen(QColor(border), 1))
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(x, y, panel_w, panel_h), 4, 4)
+
+        title_font = font(11, 600)
+        line_font = font(10, 400)
+        p.setFont(title_font)
+        p.setPen(QColor(C.TITLE if pinned else C.TEXT))
+        p.drawText(
+            QRectF(x + 10, y + 7, panel_w - 20, 16),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            f"{flow.label} {flow.year}",
+        )
+        p.setFont(line_font)
+        rows = (
+            ("Income", money_short(flow.income), C.GREEN),
+            ("Spending", money_short(flow.expense), C.ORANGE),
+            ("Net", money_short(flow.net), C.TEXT),
+        )
+        for offset, (label, value, color) in enumerate(rows):
+            row_y = y + 28 + offset * 17
+            p.setPen(QColor(C.MUTED))
+            p.drawText(
+                QRectF(x + 10, row_y, 66, 15),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                label,
+            )
+            p.setPen(QColor(color))
+            p.drawText(
+                QRectF(x + panel_w - 82, row_y, 72, 15),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                value,
+            )
 
     def _bar_at(self, pos: QPointF) -> int:
         if not self.flows or self._slot <= 0:
@@ -648,18 +802,8 @@ class SpendingRevenueChart(QWidget):
             self._hover = index
             self.update()
             if index >= 0:
-                flow = self.flows[index]
-                QToolTip.showText(
-                    event.globalPosition().toPoint(),
-                    f"{flow.label} {flow.year}\n"
-                    f"Income {money(flow.income)}\n"
-                    f"Spending {money(flow.expense)}\n"
-                    f"Net {money(flow.net)}",
-                    self,
-                )
                 self.setCursor(Qt.CursorShape.PointingHandCursor)
             else:
-                QToolTip.hideText()
                 self.setCursor(Qt.CursorShape.ArrowCursor)
         super().mouseMoveEvent(event)
 
@@ -667,8 +811,21 @@ class SpendingRevenueChart(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             index = self._bar_at(event.position())
             if index >= 0:
-                self.monthActivated.emit(index)
+                self._pinned = -1 if self._pinned == index else index
+            else:
+                self._pinned = -1
+            self.update()
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            index = self._bar_at(event.position())
+            if index >= 0:
+                self._pinned = -1
+                self.update()
+                self.monthActivated.emit(index)
+                return
+        super().mouseDoubleClickEvent(event)
 
     def leaveEvent(self, event):  # noqa: N802
         self._hover = -1

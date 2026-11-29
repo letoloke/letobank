@@ -60,7 +60,7 @@ class ChartSignalTests(unittest.TestCase):
 
         self.assertEqual(clicked, [0])
 
-    def test_donut_legend_click_emits_index(self) -> None:
+    def test_donut_legend_click_isolates_category(self) -> None:
         chart = DonutChart()
         self.addCleanup(chart.deleteLater)
         chart.resize(440, 420)
@@ -78,12 +78,16 @@ class ChartSignalTests(unittest.TestCase):
 
         self.assertEqual(len(chart._legend_rects), 10)
         target = chart._legend_rects[6]
-        QTest.mouseClick(
-            chart,
-            Qt.MouseButton.LeftButton,
-            pos=QPoint(int(target.center().x()), int(target.center().y())),
-        )
+        point = QPoint(int(target.center().x()), int(target.center().y()))
+        QTest.mouseClick(chart, Qt.MouseButton.LeftButton, pos=point)
+        self.assertEqual(chart._isolated, 6)
+        self.assertEqual(clicked, [])
 
+        QTest.mouseClick(chart, Qt.MouseButton.LeftButton, pos=point)
+        self.assertIsNone(chart._isolated)
+
+        QTest.mouseDClick(chart, Qt.MouseButton.LeftButton, pos=point)
+        self.assertIsNone(chart._isolated)
         self.assertEqual(clicked, [6])
 
     def test_donut_hover_signals_and_external_highlight(self) -> None:
@@ -120,7 +124,7 @@ class ChartSignalTests(unittest.TestCase):
         chart.clear_external_hover()
         self.assertEqual(chart._hover, -1)
 
-    def test_month_bar_click_emits_index(self) -> None:
+    def test_month_bar_click_pins_then_double_click_opens(self) -> None:
         chart = SpendingRevenueChart()
         self.addCleanup(chart.deleteLater)
         chart.resize(640, 320)
@@ -140,7 +144,14 @@ class ChartSignalTests(unittest.TestCase):
             int(chart._plot.center().y()),
         )
         QTest.mouseClick(chart, Qt.MouseButton.LeftButton, pos=point)
+        self.assertEqual(chart._pinned, 0)
+        self.assertEqual(clicked, [])
 
+        QTest.mouseClick(chart, Qt.MouseButton.LeftButton, pos=point)
+        self.assertEqual(chart._pinned, -1)
+
+        QTest.mouseDClick(chart, Qt.MouseButton.LeftButton, pos=point)
+        self.assertEqual(chart._pinned, -1)
         self.assertEqual(clicked, [0])
 
     def test_category_bar_click_emits_index(self) -> None:
