@@ -1192,6 +1192,9 @@ class LedgerWindow(QMainWindow):
         self.edit_key = QShortcut(QKeySequence("E"), self.table)
         self.edit_key.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.edit_key.activated.connect(self.edit_transaction)
+        self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
+        self.search_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self.search_shortcut.activated.connect(self._focus_search)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(27)
         header = self.table.horizontalHeader()
@@ -1347,6 +1350,10 @@ class LedgerWindow(QMainWindow):
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
         QTimer.singleShot(0, self.focus_table)
+
+    def _focus_search(self) -> None:
+        self.search_edit.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.search_edit.selectAll()
 
     def focus_table(self) -> None:
         if not self._selected_rows():

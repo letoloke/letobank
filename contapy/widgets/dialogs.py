@@ -4346,6 +4346,7 @@ SHORTCUT_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         [
             ("↑ / ↓", "Move between transactions"),
             ("Home / End", "Jump to the newest or oldest transaction"),
+            ("Ctrl+F", "Focus the ledger search"),
             ("Enter", "Edit the selection (bulk edit when several rows are selected)"),
             ("E", "Edit the selected transaction(s)"),
             ("Delete", "Delete the selected transaction"),

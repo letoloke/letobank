@@ -13,7 +13,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from unittest import mock
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
@@ -135,6 +135,17 @@ class LedgerHintTests(unittest.TestCase):
         self.window.close()
         self.store.close()
         self.tmp.cleanup()
+
+    def test_ctrl_f_selects_the_ledger_search_text(self) -> None:
+        self.window.search_edit.setText("Test")
+        shortcuts = {
+            shortcut.key().toString(): shortcut
+            for shortcut in self.window.findChildren(QShortcut)
+        }
+        self.assertIn("Ctrl+F", shortcuts)
+        shortcuts["Ctrl+F"].activated.emit()
+        self.app.processEvents()
+        self.assertEqual(self.window.search_edit.selectedText(), "Test")
 
     def test_store_bulk_update_leaves_other_rows_and_fields_alone(self) -> None:
         rows = self.window.model.rows

@@ -9,11 +9,13 @@ from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
 
 from contapy.db import DataStore
 from contapy.main_window import MainWindow
+from contapy.shortcut_manager import ShortcutManager
 from contapy.widgets.dialogs import ShortcutsDialog
 
 
@@ -61,6 +63,20 @@ class ShortcutsDialogTests(unittest.TestCase):
         self.assertEqual(dialog.visible_rows(), 1)
         dialog.search_edit.setText("Reconcile the selected transactions")
         self.assertEqual(dialog.visible_rows(), 1)
+
+    def test_shortcut_manager_opens_the_list_from_any_window(self) -> None:
+        manager = ShortcutManager(self.app)
+        self.addCleanup(self.app.removeEventFilter, manager)
+        event = QKeyEvent(
+            QEvent.Type.KeyPress,
+            Qt.Key.Key_K,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+        self.assertTrue(manager.eventFilter(None, event))
+        self.app.processEvents()
+        dialog = self.app.activeModalWidget()
+        self.assertIsInstance(dialog, ShortcutsDialog)
+        dialog.close()
 
 
 class MainWindowShortcutTests(unittest.TestCase):

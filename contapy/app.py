@@ -36,6 +36,7 @@ from .theme import (
     select_theme,
     set_font_override,
 )
+from .shortcut_manager import install_shortcut_manager
 from .window_watermark import install_window_watermarks
 
 
@@ -122,6 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     apply_theme(app)
     app.setWindowIcon(build_app_icon())
     install_window_watermarks(app)
+    install_shortcut_manager(app)
 
     store = DataStore(startup_database(args.db))
     window = MainWindow(store)
