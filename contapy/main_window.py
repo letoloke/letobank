@@ -49,7 +49,11 @@ from .omarchy import set_category_color_overrides
 from .dates import set_date_format
 from .db import DataStore
 from .lansync import lan_ip
-from .mercadopago import transform as transform_mercadopago
+from .mercadopago import (
+    is_csv_export as is_mercadopago_csv_export,
+    transform as transform_mercadopago,
+    transform_csv as transform_mercadopago_csv,
+)
 from .models import ScheduledItem
 from .activity import ActivityLog, activity_log_path, transaction_detail
 from .money import money
@@ -320,7 +324,7 @@ class MainWindow(QMainWindow):
 
         self.donut = DonutChart()
         self.donut_card = ChartCard(
-            "Top 10 Spending / Category",
+            "Top 10 Spending",
             money(0),
             "Total chart",
             ["Last 30 Days", "This Month", "Last Month", "Last 3 Months", "This Year"],
@@ -647,7 +651,7 @@ class MainWindow(QMainWindow):
             "No income in this period" if income else "No spending in this period"
         )
         self.donut_card.set_title(
-            "Top 10 Income / Category" if income else "Top 10 Spending / Category"
+            "Top 10 Income" if income else "Top 10 Spending"
         )
         self.donut_card.set_subtitle(money(total) if income else money(-total))
 
@@ -1321,11 +1325,46 @@ class MainWindow(QMainWindow):
             self,
             "Import from Mercado Pago",
             "",
-            "Mercado Pago statements (*.pdf);;All files (*)",
+            "Mercado Pago files (*.pdf *.csv);;"
+            "PDF statements (*.pdf);;CSV exports (*.csv);;All files (*)",
         )
         if not path:
             return
         source = Path(path)
+        if source.suffix.lower() == ".csv":
+            if not is_mercadopago_csv_export(source):
+                # Already in the standard import format, for example the
+                # output of the standalone mercadopago_csv_transform.py.
+                self._import_csv_path(
+                    source, note="Mercado Pago CSV", source_name=source.name
+                )
+                return
+            with tempfile.TemporaryDirectory(
+                prefix="contapy-mercadopago-"
+            ) as folder:
+                target = Path(folder) / f"{source.stem}_mercadopago.csv"
+                try:
+                    written, skipped, total, settled = (
+                        transform_mercadopago_csv(source, target)
+                    )
+                except Exception as exc:  # pragma: no cover - shown to user
+                    QMessageBox.warning(
+                        self, "Mercado Pago import failed", str(exc)
+                    )
+                    return
+                parts = [f"Mercado Pago CSV · {written} row(s)"]
+                if skipped:
+                    parts.append(f"{skipped} invalid row(s) ignored")
+                parts.append(f"net {total:.2f}")
+                if total != settled:
+                    parts.append(f"settlement {settled:.2f} differs")
+                self._import_csv_path(
+                    target,
+                    note=" · ".join(parts),
+                    source_name=source.name,
+                )
+            return
+
         with tempfile.TemporaryDirectory(prefix="contapy-mercadopago-") as folder:
             target = Path(folder) / f"{source.stem}_mercadopago.csv"
             try:

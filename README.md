@@ -66,7 +66,24 @@ Mappings are remembered automatically. After an import, the current field mappin
 
 ### Mercado Pago statements
 
-**File → From Mercado Pago…** accepts a text-based Mercado Pago credit-card PDF and opens the same import preview. It extracts the **Movimientos** section, converts `DD/MM` dates to ISO using the year from the statement header (rolling December into the previous year for January statements), skips the opening **Saldo al corte** balance, and keeps installment labels such as `8 de 9` in the memo. Purchases are imported as positive amounts and payments or credits as negative ones.
+**File → From Mercado Pago…** accepts either a text-based Mercado Pago
+credit-card PDF or the raw Mercado Pago CSV export (`TRANSACTION_DATE`,
+`TRANSACTION_AMOUNT`, `FEE_AMOUNT`, `SETTLEMENT_NET_AMOUNT`, …).
+
+For PDFs it extracts the **Movimientos** section, converts `DD/MM` dates to ISO
+using the year from the statement header (rolling December into the previous
+year for January statements), skips the opening **Saldo al corte** balance, and
+keeps installment labels such as `8 de 9` in the memo. Purchases are imported as
+positive amounts and payments or credits as negative ones.
+
+For the CSV export each transaction becomes an amount row, plus a separate fee
+row when `FEE_AMOUNT` is nonzero. Payouts and fees stay negative, payouts without
+a detail are labelled **Retiro**, the memo joins `SOURCE_ID`, `SALE_DETAIL` and
+`POI_ID` (fee rows add **Comisión**), and `STORE_NAME` adds the tags
+**antillas** / **six**. Payment is set to **MercadoPago**. The import note shows
+the resulting net and flags a mismatch against the export's settlement total.
+A CSV already converted by the standalone `mercadopago_csv_transform.py` script
+(columns `date, payee, category, …`) imports through the normal CSV preview.
 
 ### Pre-import backups and reverting
 

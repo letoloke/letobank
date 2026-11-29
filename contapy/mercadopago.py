@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import re
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 COLUMNS = [
@@ -23,6 +24,10 @@ COLUMNS = [
     "Etiquetas",
     "Status",
 ]
+
+CSV_EXPORT_COLUMNS = ("TRANSACTION_DATE", "TRANSACTION_AMOUNT")
+TAGS_BY_STORE = {"Antillas": "antillas", "Six Contoy": "six"}
+PAYMENT = "MercadoPago"
 
 FULL_MONTHS = {
     "enero": 1,
@@ -175,6 +180,122 @@ def _write_output(output: list[dict[str, str]], dst: str | Path) -> None:
         )
         writer.writeheader()
         writer.writerows(output)
+
+
+def _clean(value: object) -> str:
+    return str(value or "").strip().strip('"')
+
+
+def _decimal(value: object) -> Decimal:
+    text = _clean(value)
+    if not text:
+        return Decimal("0")
+    return Decimal(text)
+
+
+def is_csv_export(src: str | Path) -> bool:
+    """Whether ``src`` looks like the raw Mercado Pago CSV export."""
+    try:
+        with Path(src).open(newline="", encoding="utf-8-sig") as handle:
+            header = next(csv.reader(handle), [])
+    except OSError:
+        return False
+    return all(column in header for column in CSV_EXPORT_COLUMNS)
+
+
+def transform_csv(
+    src: str | Path, dst: str | Path
+) -> tuple[int, int, Decimal, Decimal]:
+    """Convert a Mercado Pago CSV export into the standard import CSV.
+
+    Each transaction produces an amount row, plus a separate fee row when
+    ``FEE_AMOUNT`` is not zero. Returns ``(rows, skipped, net, settlement)``.
+    """
+    source = Path(src)
+    output: list[dict[str, str]] = []
+    skipped = 0
+    output_total = Decimal("0")
+    settled_total = Decimal("0")
+
+    with source.open(newline="", encoding="utf-8-sig") as handle:
+        reader = csv.DictReader(handle)
+        headers = reader.fieldnames or []
+        missing = [
+            column for column in CSV_EXPORT_COLUMNS if column not in headers
+        ]
+        if missing:
+            raise ValueError(
+                "This is not a Mercado Pago CSV export (missing "
+                + ", ".join(missing)
+                + ")."
+            )
+        for row in reader:
+            date_text = _clean(row.get("TRANSACTION_DATE"))[:10]
+            source_id = _clean(row.get("SOURCE_ID"))
+            sale_detail = _clean(row.get("SALE_DETAIL"))
+            poi_id = _clean(row.get("POI_ID"))
+            if (
+                not sale_detail
+                and _clean(row.get("TRANSACTION_TYPE")) == "PAYOUTS"
+            ):
+                sale_detail = "Retiro"
+            base = [
+                part for part in (source_id, sale_detail, poi_id) if part
+            ]
+            fee_parts = [
+                part
+                for part in (source_id, "Comisión", sale_detail, poi_id)
+                if part
+            ]
+            tag = TAGS_BY_STORE.get(_clean(row.get("STORE_NAME")), "")
+            try:
+                amount = _decimal(row.get("TRANSACTION_AMOUNT"))
+                fee = _decimal(row.get("FEE_AMOUNT"))
+                settled = _decimal(row.get("SETTLEMENT_NET_AMOUNT"))
+            except (InvalidOperation, ValueError):
+                skipped += 1
+                continue
+            if not date_text or not base:
+                skipped += 1
+                continue
+
+            output.append(
+                {
+                    "Fecha": date_text,
+                    "Pago": PAYMENT,
+                    "Número": "",
+                    "Beneficiario": "",
+                    "Memo": " - ".join(base),
+                    "Importe": f"{amount:.2f}",
+                    "Categoría": "",
+                    "Etiquetas": tag,
+                    "Status": "",
+                }
+            )
+            output_total += amount
+            if fee != 0:
+                output.append(
+                    {
+                        "Fecha": date_text,
+                        "Pago": PAYMENT,
+                        "Número": "",
+                        "Beneficiario": "",
+                        "Memo": " - ".join(fee_parts),
+                        "Importe": f"{fee:.2f}",
+                        "Categoría": "",
+                        "Etiquetas": tag,
+                        "Status": "",
+                    }
+                )
+                output_total += fee
+            settled_total += settled
+
+    if not output:
+        raise ValueError(
+            "No transactions were found in this Mercado Pago CSV export."
+        )
+    _write_output(output, dst)
+    return len(output), skipped, output_total, settled_total
 
 
 def transform(src: str | Path, dst: str | Path) -> tuple[int, int, int]:
