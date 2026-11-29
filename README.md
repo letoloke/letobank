@@ -478,6 +478,27 @@ CONTAPY_DB=/tmp/demo.db python3 main.py
 
 The first launch seeds a demo dataset. Data lives at `~/.local/share/contapy/contapy.db` (honouring `XDG_DATA_HOME`) on Linux, and `%LOCALAPPDATA%\contapy\contapy.db` on Windows. Use **Preferences → Reset demo data** to return to the seeded state.
 
+### Install into the app launcher (Linux / Omarchy)
+
+From the repository root:
+
+```bash
+./install.sh
+```
+
+It creates the virtual environment, installs `requirements.txt`, renders the
+application icon, installs a `letobank` command in `~/.local/bin`, and adds a
+**LetoBank** entry to your application launcher with
+`StartupWMClass=letobank`. Everything stays under your home directory; no sudo
+is needed.
+
+To remove the launcher entry, icon and command while keeping the app, virtual
+environment, database and config:
+
+```bash
+./uninstall.sh
+```
+
 ### Windows
 
 The **Windows build** GitHub Actions workflow publishes a ready-to-run

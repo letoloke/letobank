@@ -116,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName(APP_NAME)
     app.setApplicationVersion(__version__)
+    app.setDesktopFileName("letobank")
     set_date_format(date_format_choice())
     select_theme(theme_choice())
     set_font_override(font_family_choice(), font_weights_choice())
