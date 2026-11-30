@@ -26,6 +26,7 @@ from .csv_io import (
     read_csv_plan,
     statuses_from_row,
 )
+from .search_text import fold_search
 from .models import (
     Account,
     Balance,
@@ -1337,20 +1338,13 @@ class DataStore:
             "l.voided = 0",
             "l.transfer_id IS NULL",
         ]
+        text = search.strip()
         if account_id is not None:
             clauses.append("l.account_id = ?")
             params.append(account_id)
-        text = search.strip()
-        if text:
-            like = f"%{text}%"
-            clauses.append(
-                "(l.payee LIKE ? OR l.memo LIKE ? OR l.tags LIKE ? "
-                "OR c.name LIKE ? OR p.name LIKE ?)"
-            )
-            params.extend([like, like, like, like, like])
-        return self._rows(
+        rows = self._rows(
             f"""
-            SELECT l.date, l.amount, l.payee,
+            SELECT l.date, l.amount, l.payee, l.memo, l.tags,
                    a.id AS account_id, a.name AS account_name,
                    c.id AS category_id, c.name AS category_name,
                    c.kind AS category_kind, c.color AS category_color,
@@ -1368,6 +1362,23 @@ class DataStore:
             """,
             tuple(params),
         )
+        if not text:
+            return rows
+        needle = fold_search(text)
+        return [
+            row
+            for row in rows
+            if any(
+                needle in fold_search(str(row[field] or ""))
+                for field in (
+                    "payee",
+                    "memo",
+                    "tags",
+                    "category_name",
+                    "parent_name",
+                )
+            )
+        ]
 
     @staticmethod
     def _report_includes(row: sqlite3.Row, kind: str) -> bool:

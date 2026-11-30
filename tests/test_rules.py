@@ -610,6 +610,10 @@ class RuleDialogTests(unittest.TestCase):
         self.assertEqual(dialog.listing.count(), 1)
         self.assertIn("Coffee", dialog.listing.item(0).text())
 
+        dialog.search_edit.setText("cafe")
+        self.assertEqual(dialog.listing.count(), 1)
+        self.assertIn("Coffee", dialog.listing.item(0).text())
+
         dialog.search_edit.setText("renta")
         self.assertEqual(dialog.listing.count(), 1)
         self.assertIn("Rent", dialog.listing.item(0).text())
@@ -1083,6 +1087,10 @@ class TemplateDialogTests(unittest.TestCase):
         self.assertIn("Rent", dialog.listing.item(0).text())
 
         dialog.search_edit.setText("cleared")
+        self.assertEqual(dialog.listing.count(), 1)
+        self.assertIn("Coffee", dialog.listing.item(0).text())
+
+        dialog.search_edit.setText("cafe")
         self.assertEqual(dialog.listing.count(), 1)
         self.assertIn("Coffee", dialog.listing.item(0).text())
 

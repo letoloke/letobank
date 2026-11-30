@@ -55,6 +55,7 @@ from ..dates import format_date
 from ..db import DataStore
 from ..models import Account, Balance, SplitDraft, TransactionDraft, TransactionRow
 from ..money import money
+from ..search_text import fold_search
 from ..theme import C, font, terminal_theme
 from .dialogs import BulkEditDialog, DateRangeDialog, TransactionDialog
 from .icons import (
@@ -241,7 +242,7 @@ def parse_ledger_search(
                 filters.append(parsed)
         else:
             text_words.append(word)
-    text_search = " ".join(text_words).casefold()
+    text_search = fold_search(" ".join(text_words))
     number = (
         _numeric_query(text_words[0])
         if len(text_words) == 1
@@ -1572,16 +1573,18 @@ class LedgerWindow(QMainWindow):
                 parents.append(row)
 
         def searchable(row: TransactionRow) -> str:
-            return " ".join(
-                (
-                    row.payee,
-                    row.category_name,
-                    row.memo,
-                    row.payment,
-                    row.number,
-                    row.tags,
+            return fold_search(
+                " ".join(
+                    (
+                        row.payee,
+                        row.category_name,
+                        row.memo,
+                        row.payment,
+                        row.number,
+                        row.tags,
+                    )
                 )
-            ).lower()
+            )
 
         groups: list[tuple[TransactionRow, list[TransactionRow]]] = []
         if amount_filters is not None:

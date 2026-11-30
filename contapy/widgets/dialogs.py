@@ -115,6 +115,7 @@ from ..models import (
     ordered_categories,
 )
 from ..money import friendly_date, money
+from ..search_text import fold_search
 from ..theme import (
     C,
     CLEARED,
@@ -157,6 +158,7 @@ class SearchCombo(QComboBox):
             f"background: transparent; border: none; padding: 0px; color: {C.TEXT};"
         )
         self._completion_model = QStringListModel(self)
+        self._choices: list[str] = []
         self._completer = QCompleter(self._completion_model, self)
         self._completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self._completer.setFilterMode(Qt.MatchFlag.MatchContains)
@@ -188,6 +190,7 @@ class SearchCombo(QComboBox):
         self._completion_model.setStringList(
             [self.itemText(i) for i in range(self.count())]
         )
+        self._choices = list(self._completion_model.stringList())
         if preserve_text and old_text:
             index = self.findText(old_text, Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchCaseSensitive)
             if index < 0:
@@ -207,10 +210,18 @@ class SearchCombo(QComboBox):
     def _update_completion(self, text: str) -> None:
         text = text.strip()
         if not text:
+            self._completion_model.setStringList(self._choices)
             self._completer.popup().hide()
             return
-        self._completer.setCompletionPrefix(text)
-        if self._completer.completionCount():
+        needle = fold_search(text)
+        matches = [
+            choice for choice in self._choices if needle in fold_search(choice)
+        ]
+        self._completion_model.setStringList(matches)
+        # The model is already filtered, so don't let QCompleter re-filter it
+        # with a case-insensitive but accent-sensitive prefix match.
+        self._completer.setCompletionPrefix("")
+        if matches:
             self._completer.complete()
         else:
             self._completer.popup().hide()
@@ -3290,7 +3301,7 @@ class CategoryTransactionsDialog(QDialog):
         self._refresh()
 
     def _refresh(self) -> None:
-        text = self.search_edit.text().strip().casefold()
+        text = fold_search(self.search_edit.text().strip())
         rows = self._rows
         if not self.voided_check.isChecked():
             rows = [row for row in rows if not row.voided]
@@ -3299,15 +3310,17 @@ class CategoryTransactionsDialog(QDialog):
                 row
                 for row in rows
                 if text
-                in " ".join(
-                    (
-                        row.payee,
-                        row.account_name,
-                        row.category_name,
-                        row.memo,
-                        row.tags,
+                in fold_search(
+                    " ".join(
+                        (
+                            row.payee,
+                            row.account_name,
+                            row.category_name,
+                            row.memo,
+                            row.tags,
+                        )
                     )
-                ).casefold()
+                )
             ]
         self._populate(rows)
 
@@ -3884,7 +3897,7 @@ class CategoriesDialog(QDialog):
         self._expanded_ids = set()
 
     def _reload_list(self, select_id: int | None = None) -> None:
-        query = self.search_edit.text().strip().casefold()
+        query = fold_search(self.search_edit.text().strip())
         if (
             not query
             and not self._previous_query
@@ -3907,11 +3920,11 @@ class CategoriesDialog(QDialog):
         for category in categories:
             kind = "income" if category.kind == "income" else "expense"
             by_kind[kind].append(category)
-            if not query or query in category.full_name.casefold():
+            if not query or query in fold_search(category.full_name):
                 matching[kind] += 1
 
         def matches(category: Category) -> bool:
-            return bool(query) and query in category.full_name.casefold()
+            return bool(query) and query in fold_search(category.full_name)
 
         def sort_key(category: Category, is_parent: bool):
             direct, total = counts.get(category.id, (0, 0))
@@ -4568,10 +4581,10 @@ class ShortcutsDialog(QDialog):
         root.addLayout(buttons)
 
     def _filter(self, text: str) -> None:
-        needle = text.strip().casefold()
+        needle = fold_search(text.strip())
         for row in range(self.table.rowCount()):
             match = not needle or any(
-                needle in (self.table.item(row, column).text().casefold())
+                needle in fold_search(self.table.item(row, column).text())
                 for column in range(self.table.columnCount())
             )
             self.table.setRowHidden(row, not match)

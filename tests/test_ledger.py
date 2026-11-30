@@ -147,6 +147,31 @@ class LedgerHintTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(self.window.search_edit.selectedText(), "Test")
 
+    def test_search_ignores_accents_and_tildes(self) -> None:
+        account = self.window.account_id
+        category = self.store.add_category("Café", "expense")
+        self.store.add_transaction(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=account,
+                payee="Café Ñandú",
+                category_id=category,
+                amount=-25,
+                memo="Crème brûlée",
+                tags="viaje",
+            )
+        )
+        self.window.reload()
+
+        for query in ("cafe", "CAFÉ", "nandu", "creme brulee", "viaje", "cafe nandu"):
+            self.window.search_edit.setText(query)
+            self.app.processEvents()
+            self.assertEqual(self.window.model.rowCount(), 1, query)
+
+        self.window.search_edit.setText("zzz")
+        self.app.processEvents()
+        self.assertEqual(self.window.model.rowCount(), 0)
+
     def test_store_bulk_update_leaves_other_rows_and_fields_alone(self) -> None:
         rows = self.window.model.rows
         target_ids = [rows[0].id, rows[1].id]

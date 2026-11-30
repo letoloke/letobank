@@ -54,6 +54,16 @@ class ShortcutsDialogTests(unittest.TestCase):
         dialog.search_edit.setText("categories")
         self.assertEqual(dialog.visible_rows(), 4)
 
+    def test_search_filter_ignores_accents(self) -> None:
+        dialog = ShortcutsDialog()
+        self.addCleanup(dialog.deleteLater)
+        dialog.table.item(0, 2).setText("Café")
+
+        dialog.search_edit.setText("cafe")
+        self.assertFalse(dialog.table.isRowHidden(0))
+        dialog.search_edit.setText("CAFÉ")
+        self.assertFalse(dialog.table.isRowHidden(0))
+
     def test_ledger_alt_v_and_undo_are_documented(self) -> None:
         dialog = ShortcutsDialog()
         self.addCleanup(dialog.deleteLater)

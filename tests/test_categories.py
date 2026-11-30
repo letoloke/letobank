@@ -541,6 +541,15 @@ class CategoryDialogTests(unittest.TestCase):
         self.assertEqual(dialog.tabs.tabText(0), "Expense")
         self.assertEqual(dialog.tabs.tabText(1), "Income")
 
+    def test_categories_dialog_search_ignores_accents(self) -> None:
+        store = self._store()
+        store.add_category("Café", "expense")
+        dialog = CategoriesDialog(store)
+        self.addCleanup(dialog.deleteLater)
+
+        dialog.search_edit.setText("cafe")
+        self.assertEqual(self._top_texts(dialog.expense_listing), ["Café"])
+
     def test_categories_dialog_shows_direct_and_rolled_up_counts(self) -> None:
         store = self._store()
         account_id = store.add_account("Checking", "Bank")
@@ -1150,6 +1159,17 @@ class CategoryDialogTests(unittest.TestCase):
         self.assertEqual(dialog.table.rowCount(), 1)
         self.assertEqual(dialog.table.item(0, 2).text(), "Coffee shop")
         self.assertIn("1 transaction", dialog.summary.text())
+
+    def test_category_transactions_search_ignores_accents(self) -> None:
+        store, account_id, food = self._food_store()
+        insert_transaction(store, account_id, food, -12.5, payee="Café Ñandú")
+
+        dialog = CategoryTransactionsDialog(store, store.category(food))
+        self.addCleanup(dialog.deleteLater)
+        dialog.search_edit.setText("cafe nandu")
+
+        self.assertEqual(dialog.table.rowCount(), 1)
+        self.assertEqual(dialog.table.item(0, 2).text(), "Café Ñandú")
 
     def test_categories_dialog_transactions_button_requires_a_selection(self) -> None:
         store, _account_id, _food = self._food_store()

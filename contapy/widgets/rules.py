@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 
 from ..db import DataStore
 from ..models import Rule, RuleCondition, Template, ordered_categories
+from ..search_text import fold_search
 from ..theme import C, font, radius, terminal_theme
 from ..xhb_rules import import_xhb_rules
 from .dialogs import SearchCombo
@@ -970,12 +971,12 @@ class TemplatesDialog(QDialog):
         self._reload_list(select_id=self._current_id())
 
     def _reload_list(self, select_id: int | None = None) -> None:
-        query = self.search_edit.text().strip().casefold()
+        query = fold_search(self.search_edit.text().strip())
         templates = self.store.templates()
         self.listing.clear()
         for template in templates:
             summary = self._summary(template)
-            if query and query not in summary.casefold():
+            if query and query not in fold_search(summary):
                 continue
             item = QListWidgetItem(summary)
             item.setData(Qt.ItemDataRole.UserRole, template.id)
@@ -1259,12 +1260,12 @@ class RulesDialog(QDialog):
         self._reload_list(rule_id)
 
     def _reload_list(self, select_id: int | None = None) -> None:
-        query = self.search_edit.text().strip().casefold()
+        query = fold_search(self.search_edit.text().strip())
         self.listing.blockSignals(True)
         self.listing.clear()
         for rule in self.store.rules():
             summary = self._summary(rule)
-            if query and query not in summary.casefold():
+            if query and query not in fold_search(summary):
                 continue
             item = QListWidgetItem(summary)
             item.setData(Qt.ItemDataRole.UserRole, rule.id)

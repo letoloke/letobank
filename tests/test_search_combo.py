@@ -61,6 +61,27 @@ class SearchComboSelectionTests(unittest.TestCase):
         self.assertEqual(combo.lineEdit().selectedText(), "")
         self.assertEqual(combo.lineEdit().cursorPosition(), len("Zzz more"))
 
+    def test_completion_ignores_accents(self) -> None:
+        combo = SearchCombo("Type a payee")
+        self.addCleanup(combo.close)
+        self.addCleanup(combo.deleteLater)
+        combo.set_choices(
+            [
+                ("Café Central", 1),
+                ("Cafe Solo", 2),
+                ("Other", 3),
+            ],
+            select_first=False,
+        )
+        combo.show()
+        combo.setEditText("CAFÉ")
+        combo._update_completion("CAFÉ")
+
+        self.assertEqual(
+            combo._completion_model.stringList(),
+            ["Café Central", "Cafe Solo"],
+        )
+
     def test_leaving_a_custom_value_does_not_steal_focus_back(self) -> None:
         container = QWidget()
         self.addCleanup(container.close)
