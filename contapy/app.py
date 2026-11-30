@@ -37,6 +37,7 @@ from .theme import (
     set_font_override,
 )
 from .shortcut_manager import install_shortcut_manager
+from .single_instance import SingleInstance
 from .window_watermark import install_window_watermarks
 
 
@@ -134,6 +135,27 @@ def _dispose_windows(app: QApplication) -> None:
     app.processEvents()
 
 
+def _activate_existing(window: MainWindow, database: object) -> None:
+    """Bring the running window forward, switching databases when asked."""
+    modal = QApplication.activeModalWidget()
+    if modal is None and isinstance(database, str):
+        try:
+            target = Path(database).expanduser()
+            if target.resolve() != window.store.path.resolve():
+                window.load_database(target)
+        except (OSError, RuntimeError):
+            pass
+    target_widget = modal if modal is not None else window
+    if target_widget.isMinimized():
+        target_widget.showNormal()
+    target_widget.show()
+    target_widget.raise_()
+    target_widget.activateWindow()
+    handle = target_widget.windowHandle()
+    if handle is not None:
+        handle.requestActivate()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(list(sys.argv[1:] if argv is None else argv))
 
@@ -149,6 +171,15 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName(APP_NAME)
     app.setApplicationVersion(__version__)
     app.setDesktopFileName("letobank")
+
+    database = startup_database(args.db)
+    guard: SingleInstance | None = None
+    if not args.screenshot:
+        guard = SingleInstance(parent=app)
+        if not guard.acquire(database):
+            # Another copy is running; it has been asked to come forward.
+            return 0
+
     set_date_format(date_format_choice())
     select_theme(theme_choice())
     set_font_override(font_family_choice(), font_weights_choice())
@@ -158,9 +189,13 @@ def main(argv: list[str] | None = None) -> int:
     install_window_watermarks(app)
     install_shortcut_manager(app)
 
-    store = DataStore(startup_database(args.db))
+    store = DataStore(database)
     window = MainWindow(store)
     window.setWindowIcon(build_app_icon())
+    if guard is not None:
+        guard.activation_requested.connect(
+            lambda path: _activate_existing(window, path)
+        )
 
     if not args.screenshot and sync_enabled():
         notifier = SyncNotifier()
