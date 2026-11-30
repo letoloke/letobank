@@ -11,7 +11,11 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QTableWidgetSelectionRange
+from PySide6.QtWidgets import (
+    QApplication,
+    QLabel,
+    QTableWidgetSelectionRange,
+)
 
 from contapy.db import DataStore
 from contapy.theme import apply_theme
@@ -49,6 +53,29 @@ class ImportDialogTests(unittest.TestCase):
             path,
             self.account.id,
         )
+
+    def test_multiple_documents_use_the_supplied_heading(self) -> None:
+        from contapy.csv_io import combine_csv_documents
+
+        first = self.write_csv("first.csv", ["2031-01-01,10,One,"])
+        second = self.write_csv("second.csv", ["2031-01-02,20,Two,"])
+        combined = self.folder / "combined.csv"
+        combine_csv_documents([first, second], combined)
+
+        dialog = CsvImportDialog(
+            self.store,
+            self.store.accounts(),
+            combined,
+            self.account.id,
+            display_name="first.csv + second.csv",
+            source_paths=[first, second],
+        )
+
+        labels = [label.text() for label in dialog.findChildren(QLabel)]
+        self.assertIn("first.csv + second.csv", labels)
+        self.assertEqual(dialog.source_paths, [first, second])
+        self.assertEqual(dialog.preview.rowCount(), 2)
+        dialog.deleteLater()
 
     def test_duplicates_start_unchecked_and_can_be_selected(self) -> None:
         seed = self.write_csv("seed.csv", ["2031-01-01,10,Existing payment,"])

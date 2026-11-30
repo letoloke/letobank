@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import tempfile
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt, QUrl
@@ -48,6 +49,7 @@ from .config import (
 )
 from .omarchy import set_category_color_overrides
 from .dates import set_date_format
+from .csv_io import combine_csv_documents
 from .db import DataStore
 from .lansync import lan_ip
 from .mercadopago import (
@@ -1244,35 +1246,111 @@ class MainWindow(QMainWindow):
         self.import_menu.popup(QCursor.pos())
 
     def import_csv(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Import transactions", "", "CSV files (*.csv);;All files (*)"
+        paths, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Import transactions — select one or more CSV files",
+            "",
+            "CSV files (*.csv);;All files (*)",
         )
-        if not path:
+        if not paths:
             return
-        self._import_csv_path(Path(path))
+        self._import_csv_documents([Path(path) for path in paths])
+
+    def _documents_label(self, documents: list[Path], provider: str) -> str:
+        if len(documents) == 1:
+            return documents[0].name
+        if len(documents) <= 3:
+            return " + ".join(document.name for document in documents)
+        return f"{len(documents)} {provider} documents"
+
+    def _import_csv_documents(self, documents: list[Path]) -> None:
+        if not documents:
+            return
+        if len(documents) == 1:
+            self._import_csv_path(documents[0])
+            return
+        with tempfile.TemporaryDirectory(prefix="contapy-import-") as folder:
+            target = Path(folder) / "combined.csv"
+            try:
+                combine_csv_documents(documents, target)
+            except Exception as exc:
+                QMessageBox.warning(self, "Import failed", str(exc))
+                return
+            self._import_csv_path(
+                target,
+                note=f"{len(documents)} CSV documents",
+                source_name=self._documents_label(documents, "CSV"),
+                documents=documents,
+            )
+
+    def _import_transformed_documents(
+        self,
+        converted: list[Path],
+        *,
+        folder: Path,
+        note: str,
+        source_name: str,
+        documents: list[Path],
+    ) -> None:
+        if len(converted) == 1:
+            self._import_csv_path(
+                converted[0],
+                note=note,
+                source_name=source_name,
+                documents=documents,
+            )
+            return
+        target = folder / "combined.csv"
+        try:
+            combine_csv_documents(converted, target)
+        except Exception as exc:
+            QMessageBox.warning(self, "Import failed", str(exc))
+            return
+        self._import_csv_path(
+            target,
+            note=note,
+            source_name=source_name,
+            documents=documents,
+        )
 
     def import_airbnb(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
+        selected, _ = QFileDialog.getOpenFileNames(
             self,
-            "Import from Airbnb",
+            "Import from Airbnb — select one or more exports",
             "",
             "Airbnb exports (*.csv);;All files (*)",
         )
-        if not path:
+        if not selected:
             return
-        source = Path(path)
+        documents = [Path(path) for path in selected]
         with tempfile.TemporaryDirectory(prefix="contapy-airbnb-") as folder:
-            target = Path(folder) / f"{source.stem}_airbnb.csv"
-            try:
-                written, excluded = transform_airbnb(source, target)
-            except Exception as exc:  # pragma: no cover - surfaced to the user
-                QMessageBox.warning(self, "Airbnb import failed", str(exc))
-                return
+            root = Path(folder)
+            converted: list[Path] = []
+            written = 0
+            excluded = 0
+            for index, source in enumerate(documents):
+                target = root / f"{index}_{source.stem}_airbnb.csv"
+                try:
+                    count, dropped = transform_airbnb(source, target)
+                except Exception as exc:  # pragma: no cover - shown to user
+                    QMessageBox.warning(
+                        self,
+                        "Airbnb import failed",
+                        f"{source.name}\n\n{exc}",
+                    )
+                    return
+                written += count
+                excluded += dropped
+                converted.append(target)
             note = f"{written} transaction row(s)"
             if excluded:
                 note += f" · {excluded} payout(s) excluded"
-            self._import_csv_path(
-                target, note=note, source_name=source.name
+            self._import_transformed_documents(
+                converted,
+                folder=root,
+                note=note,
+                source_name=self._documents_label(documents, "Airbnb"),
+                documents=documents,
             )
 
     def import_booking(self) -> None:
@@ -1313,93 +1391,163 @@ class MainWindow(QMainWindow):
             )
 
     def import_banamex(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
+        selected, _ = QFileDialog.getOpenFileNames(
             self,
-            "Import from Banamex",
+            "Import from Banamex — select one or more statements",
             "",
             "Banamex statements (*.html *.htm);;All files (*)",
         )
-        if not path:
+        if not selected:
             return
-        source = Path(path)
+        documents = [Path(path) for path in selected]
         with tempfile.TemporaryDirectory(prefix="contapy-banamex-") as folder:
-            target = Path(folder) / f"{source.stem}_banamex.csv"
-            try:
-                _written, skipped, year = transform_banamex(source, target)
-            except Exception as exc:  # pragma: no cover - surfaced to the user
-                QMessageBox.warning(self, "Banamex import failed", str(exc))
-                return
-            parts = [f"{year} statement"]
+            root = Path(folder)
+            converted: list[Path] = []
+            skipped = 0
+            years: set[int] = set()
+            for index, source in enumerate(documents):
+                target = root / f"{index}_{source.stem}_banamex.csv"
+                try:
+                    _written, dropped, year = transform_banamex(source, target)
+                except Exception as exc:  # pragma: no cover - shown to user
+                    QMessageBox.warning(
+                        self,
+                        "Banamex import failed",
+                        f"{source.name}\n\n{exc}",
+                    )
+                    return
+                skipped += dropped
+                years.add(year)
+                converted.append(target)
+            if years:
+                noun = "statements" if len(years) > 1 else "statement"
+                parts = [
+                    f"{', '.join(str(year) for year in sorted(years))} {noun}"
+                ]
+            else:
+                parts = [f"{len(documents)} statement(s)"]
             if skipped:
                 parts.append(f"{skipped} unreadable row(s) ignored")
-            self._import_csv_path(
-                target, note=" · ".join(parts), source_name=source.name
+            self._import_transformed_documents(
+                converted,
+                folder=root,
+                note=" · ".join(parts),
+                source_name=self._documents_label(documents, "Banamex"),
+                documents=documents,
             )
 
     def import_mercadopago(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
+        selected, _ = QFileDialog.getOpenFileNames(
             self,
-            "Import from Mercado Pago",
+            "Import from Mercado Pago — select one or more files",
             "",
             "Mercado Pago files (*.pdf *.csv);;"
             "PDF statements (*.pdf);;CSV exports (*.csv);;All files (*)",
         )
-        if not path:
+        if not selected:
             return
-        source = Path(path)
-        if source.suffix.lower() == ".csv":
-            if not is_mercadopago_csv_export(source):
-                # Already in the standard import format, for example the
-                # output of the standalone mercadopago_csv_transform.py.
-                self._import_csv_path(
-                    source, note="Mercado Pago CSV", source_name=source.name
-                )
-                return
-            with tempfile.TemporaryDirectory(
-                prefix="contapy-mercadopago-"
-            ) as folder:
-                target = Path(folder) / f"{source.stem}_mercadopago.csv"
+        documents = [Path(path) for path in selected]
+        with tempfile.TemporaryDirectory(prefix="contapy-mercadopago-") as folder:
+            root = Path(folder)
+            converted: list[Path] = []
+            pdf_count = 0
+            csv_count = 0
+            standard_count = 0
+            skipped = 0
+            years: set[int] = set()
+            csv_written = 0
+            csv_total = Decimal("0")
+            csv_settled = Decimal("0")
+
+            for index, source in enumerate(documents):
+                target = root / f"{index}_{source.stem}_mercadopago.csv"
                 try:
-                    written, skipped, total, settled = (
-                        transform_mercadopago_csv(source, target)
-                    )
+                    if source.suffix.lower() == ".csv":
+                        csv_count += 1
+                        if not is_mercadopago_csv_export(source):
+                            # Already in the standard import format, for
+                            # example the standalone transform output.
+                            standard_count += 1
+                            converted.append(source)
+                            continue
+                        written, dropped, total, settled = (
+                            transform_mercadopago_csv(source, target)
+                        )
+                        csv_written += written
+                        skipped += dropped
+                        csv_total += total
+                        csv_settled += settled
+                        converted.append(target)
+                    else:
+                        pdf_count += 1
+                        _written, dropped, year = transform_mercadopago(
+                            source, target
+                        )
+                        skipped += dropped
+                        years.add(year)
+                        converted.append(target)
                 except Exception as exc:  # pragma: no cover - shown to user
                     QMessageBox.warning(
-                        self, "Mercado Pago import failed", str(exc)
+                        self,
+                        "Mercado Pago import failed",
+                        f"{source.name}\n\n{exc}",
                     )
                     return
-                parts = [f"Mercado Pago CSV · {written} row(s)"]
-                if skipped:
-                    parts.append(f"{skipped} invalid row(s) ignored")
-                parts.append(f"net {total:.2f}")
-                if total != settled:
-                    parts.append(f"settlement {settled:.2f} differs")
-                self._import_csv_path(
-                    target,
-                    note=" · ".join(parts),
-                    source_name=source.name,
-                )
-            return
 
-        with tempfile.TemporaryDirectory(prefix="contapy-mercadopago-") as folder:
-            target = Path(folder) / f"{source.stem}_mercadopago.csv"
-            try:
-                _written, skipped, year = transform_mercadopago(source, target)
-            except Exception as exc:  # pragma: no cover - surfaced to the user
-                QMessageBox.warning(
-                    self, "Mercado Pago import failed", str(exc)
-                )
-                return
-            parts = [f"{year} statement"]
+            if len(documents) == 1:
+                if pdf_count:
+                    parts = [f"{next(iter(years))} statement"]
+                elif standard_count:
+                    parts = ["Mercado Pago CSV"]
+                else:
+                    parts = [f"Mercado Pago CSV · {csv_written} row(s)"]
+                    parts.append(f"net {csv_total:.2f}")
+                    if csv_total != csv_settled:
+                        parts.append(f"settlement {csv_settled:.2f} differs")
+            else:
+                parts = []
+                if pdf_count:
+                    noun = "statements" if pdf_count > 1 else "statement"
+                    parts.append(f"{pdf_count} PDF {noun}")
+                if csv_count:
+                    noun = "documents" if csv_count > 1 else "document"
+                    parts.append(f"{csv_count} CSV {noun}")
+                if years:
+                    parts.append(
+                        "years " + ", ".join(str(year) for year in sorted(years))
+                    )
+                if csv_count and csv_total != csv_settled:
+                    parts.append(
+                        f"net {csv_total:.2f} · settlement {csv_settled:.2f}"
+                    )
             if skipped:
-                parts.append(f"{skipped} unreadable row(s) ignored")
-            self._import_csv_path(
-                target, note=" · ".join(parts), source_name=source.name
+                if pdf_count and not csv_count:
+                    parts.append(f"{skipped} unreadable row(s) ignored")
+                elif csv_count and not pdf_count:
+                    parts.append(f"{skipped} invalid row(s) ignored")
+                else:
+                    parts.append(f"{skipped} row(s) ignored")
+
+            self._import_transformed_documents(
+                converted,
+                folder=root,
+                note=" · ".join(parts),
+                source_name=self._documents_label(documents, "Mercado Pago"),
+                documents=documents,
             )
 
     def _import_csv_path(
-        self, path: Path, note: str = "", source_name: str | None = None
+        self,
+        path: Path,
+        note: str = "",
+        source_name: str | None = None,
+        documents: list[Path] | None = None,
     ) -> None:
+        options: dict[str, object] = {}
+        if source_name is not None:
+            options["display_name"] = source_name
+        if documents is not None:
+            options["source_paths"] = documents
         try:
             dialog = CsvImportDialog(
                 self.store,
@@ -1407,6 +1555,7 @@ class MainWindow(QMainWindow):
                 path,
                 self.accounts_panel.selected_id,
                 self,
+                **options,
             )
         except Exception as exc:  # pragma: no cover - surfaced to the user
             QMessageBox.warning(self, "Import failed", str(exc))

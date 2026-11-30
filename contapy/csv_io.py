@@ -218,6 +218,78 @@ def read_csv_plan(path: str | Path) -> CsvPlan:
     )
 
 
+def combine_csv_documents(
+    paths: list[str | Path], target: str | Path
+) -> tuple[int, list[str]]:
+    """Concatenate CSVs that share the same columns.
+
+    Provider converters write the same headers for every document, and plain
+    CSV imports often come in several files. The first document defines the
+    output columns; later documents may use a different order, case or accent
+    spelling, but must contain exactly the same columns. Returns
+    ``(rows_written, headers)``.
+    """
+    documents = [Path(path) for path in paths]
+    if not documents:
+        raise ValueError("No documents were selected.")
+
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    base_headers: list[str] | None = None
+    base_by_norm: dict[str, str] = {}
+    written = 0
+
+    with target.open("w", encoding="utf-8", newline="") as handle:
+        writer: csv.DictWriter | None = None
+        for path in documents:
+            text, _encoding = _decode(path.read_bytes())
+            delimiter = _detect_delimiter(text)
+            reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+            headers = [
+                header for header in (reader.fieldnames or []) if header is not None
+            ]
+            by_norm: dict[str, str] = {}
+            for header in headers:
+                normalized = normalize(header)
+                if normalized:
+                    by_norm[normalized] = header
+
+            if base_headers is None:
+                base_headers = headers
+                base_by_norm = by_norm
+                writer = csv.DictWriter(handle, fieldnames=base_headers)
+                writer.writeheader()
+            else:
+                missing = sorted(set(base_by_norm) - set(by_norm))
+                extra = sorted(set(by_norm) - set(base_by_norm))
+                if missing or extra:
+                    details: list[str] = []
+                    if missing:
+                        details.append("missing " + ", ".join(missing))
+                    if extra:
+                        details.append("unexpected " + ", ".join(extra))
+                    raise ValueError(
+                        f"{path.name} does not match the first document "
+                        f"({'; '.join(details)}). Select documents with the "
+                        "same columns."
+                    )
+
+            assert writer is not None
+            for row in reader:
+                mapped = {
+                    base_by_norm[normalized]: (row.get(original) or "")
+                    for normalized, original in by_norm.items()
+                }
+                if any(str(value).strip() for value in mapped.values()):
+                    writer.writerow(mapped)
+                    written += 1
+
+    if written == 0:
+        target.unlink(missing_ok=True)
+        raise ValueError("The selected documents contain no transaction rows.")
+    return written, base_headers or []
+
+
 def parse_date(value: str) -> date | None:
     text = (value or "").strip()
     if not text:

@@ -70,11 +70,20 @@ class CsvImportDialog(QDialog):
         path: str | Path,
         default_account_id: int | None = None,
         parent: QWidget | None = None,
+        *,
+        display_name: str | None = None,
+        source_paths: list[str | Path] | None = None,
     ):
         super().__init__(parent)
         self.store = store
         self.accounts = accounts
         self.path = Path(path)
+        self.display_name = display_name or self.path.name
+        self.source_paths = (
+            [Path(source) for source in source_paths]
+            if source_paths
+            else [self.path]
+        )
         self.plan: CsvPlan = read_csv_plan(path)
         self._saved_profile = self.store.import_profile(self.plan.headers)
         if self._saved_profile is not None:
@@ -103,9 +112,10 @@ class CsvImportDialog(QDialog):
         heading.setFont(font(18, 600))
         root.addWidget(heading)
 
-        file_label = QLabel(self.path.name)
+        file_label = QLabel(self.display_name)
         file_label.setFont(font(14, 600))
-        file_label.setToolTip(str(self.path))
+        file_label.setWordWrap(True)
+        file_label.setToolTip("\n".join(str(path) for path in self.source_paths))
         root.addWidget(file_label)
 
         mapping_title = QHBoxLayout()
