@@ -33,6 +33,12 @@ exec "$APP_DIR/run.sh" "\$@"
 EOF
 chmod +x "$BIN_DIR/letobank"
 
+cat > "$BIN_DIR/letobank-update" <<EOF
+#!/usr/bin/env bash
+exec "$APP_DIR/update.sh" "\$@"
+EOF
+chmod +x "$BIN_DIR/letobank-update"
+
 echo "Rendering the application icon…"
 (
     cd "$APP_DIR"
@@ -92,6 +98,7 @@ echo
 echo "Installed."
 echo "  launcher entry: $DESKTOP_PATH"
 echo "  command:        $BIN_DIR/letobank"
+echo "  update:         $BIN_DIR/letobank-update"
 echo "  icon:           $ICON_PATH"
 echo
 echo "Search for “LetoBank” in your application launcher."

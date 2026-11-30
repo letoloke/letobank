@@ -15,6 +15,7 @@ ICON_DIR="$DATA_HOME/icons/hicolor/256x256/apps"
 
 rm -f "$APPS_DIR/letobank.desktop"
 rm -f "$HOME/.local/bin/letobank"
+rm -f "$HOME/.local/bin/letobank-update"
 rm -f "$ICON_DIR/letobank.png"
 
 if command -v update-desktop-database >/dev/null 2>&1; then
