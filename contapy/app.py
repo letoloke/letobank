@@ -29,6 +29,7 @@ from .db import DataStore, default_db_path
 from .lansync import SyncServer
 from .main_window import MainWindow
 from .omarchy import set_category_color_overrides
+from .resources import asset_dir
 from .theme import (
     C,
     DONUT_COLORS,
@@ -40,6 +41,8 @@ from .shortcut_manager import install_shortcut_manager
 from .single_instance import SingleInstance
 from .window_watermark import install_window_watermarks
 
+_LOGO_PATH = asset_dir() / "letobank-logo.png"
+
 
 class SyncNotifier(QObject):
     """Moves sync-server callbacks onto the Qt main thread."""
@@ -49,6 +52,22 @@ class SyncNotifier(QObject):
 
 
 def build_app_icon(size: int = 128) -> QIcon:
+    """Return the LetoBank mark at the sizes Qt asks for."""
+    logo = QPixmap(str(_LOGO_PATH))
+    if not logo.isNull():
+        icon = QIcon()
+        for edge in (16, 24, 32, 48, 64, 128, 256, 512):
+            icon.addPixmap(
+                logo.scaled(
+                    edge,
+                    edge,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+        return icon
+
+    # Fallback: draw the original donut if the logo asset is missing.
     scale = size / 128.0
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)

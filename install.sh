@@ -40,8 +40,10 @@ echo "Rendering the application icon…"
 import os
 import sys
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["QT_SCALE_FACTOR"] = "1"
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from contapy.app import build_app_icon
@@ -50,7 +52,15 @@ from contapy.theme import apply_theme, select_theme
 app = QApplication([])
 select_theme("letobank-cli")
 apply_theme(app)
-build_app_icon(256).pixmap(256, 256).save(sys.argv[1], "PNG")
+pixmap = build_app_icon(256).pixmap(256, 256)
+if pixmap.width() != 256 or pixmap.height() != 256:
+    pixmap = pixmap.scaled(
+        256,
+        256,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+pixmap.save(sys.argv[1], "PNG")
 PY
 )
 
