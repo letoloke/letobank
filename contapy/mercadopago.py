@@ -234,17 +234,26 @@ def transform_csv(
             source_id = _clean(row.get("SOURCE_ID"))
             sale_detail = _clean(row.get("SALE_DETAIL"))
             poi_id = _clean(row.get("POI_ID"))
+            external_ref = _clean(row.get("EXTERNAL_REFERENCE"))
             if (
                 not sale_detail
                 and _clean(row.get("TRANSACTION_TYPE")) == "PAYOUTS"
             ):
                 sale_detail = "Retiro"
             base = [
-                part for part in (source_id, sale_detail, poi_id) if part
+                part
+                for part in (source_id, sale_detail, poi_id, external_ref)
+                if part
             ]
             fee_parts = [
                 part
-                for part in (source_id, "Comisión", sale_detail, poi_id)
+                for part in (
+                    source_id,
+                    "Comisión",
+                    sale_detail,
+                    poi_id,
+                    external_ref,
+                )
                 if part
             ]
             tag = TAGS_BY_STORE.get(_clean(row.get("STORE_NAME")), "")
