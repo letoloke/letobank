@@ -57,10 +57,19 @@ class StoreTests(unittest.TestCase):
 
     def test_last_thirty_days_income_donut(self) -> None:
         today = date.today()
-        slices, total = self.store.category_slices(
-            today - timedelta(days=29), today, "income"
+        start = today - timedelta(days=29)
+        slices, total = self.store.category_slices(start, today, "income")
+
+        # The demo seed places the previous month's income near the start of
+        # that month, so it can fall inside the rolling window on the first
+        # days of a month. Compare against the report's income category
+        # instead of assuming a fixed total.
+        report = self.store.report_rows(start, today, kind="income")
+        expected = next(
+            (row.income for row in report if row.label == "Ingresos"), 0.0
         )
-        self.assertAlmostEqual(total, 185_000.00, places=2)
+        self.assertAlmostEqual(total, expected, places=2)
+        self.assertGreaterEqual(total, 185_000.00)
         self.assertEqual([item.name for item in slices], ["Ingresos"])
         self.assertAlmostEqual(slices[0].percent, 1.0, places=3)
 
