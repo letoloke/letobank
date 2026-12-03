@@ -243,6 +243,7 @@ class TransactionRow:
     number: str = ""
     tags: str = ""
     transfer_id: str | None = None
+    transfer_label: str = ""
     balance: float = 0.0
     splits: list[SplitDraft] = field(default_factory=list)
     is_split_child: bool = False

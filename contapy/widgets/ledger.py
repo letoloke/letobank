@@ -117,6 +117,20 @@ def ledger_date(iso: str) -> str:
     return format_date(iso)
 
 
+def display_tags(row: TransactionRow) -> str:
+    """Stored tags plus a derived ``source->target`` label for transfers."""
+    tags = row.tags.strip()
+    if not row.transfer_label:
+        return tags
+    kept = [
+        part
+        for part in tags.split()
+        if part.strip(",;").casefold() != "transfer"
+    ]
+    kept.append(row.transfer_label)
+    return " ".join(kept)
+
+
 def category_text_color(
     row: TransactionRow, text_color: QColor, selected: bool
 ) -> QColor:
@@ -317,7 +331,7 @@ class LedgerModel(QAbstractTableModel):
                 if col == CATEGORY:
                     return row.category_name
                 if col == TAGS:
-                    return row.tags
+                    return display_tags(row)
                 if col == NUMBER:
                     return row.number
                 if col == EXPENSE:
@@ -336,7 +350,7 @@ class LedgerModel(QAbstractTableModel):
             if col == CATEGORY:
                 return row.category_name
             if col == TAGS:
-                return row.tags
+                return display_tags(row)
             if col == NUMBER:
                 return row.number
             if col == EXPENSE:
@@ -451,7 +465,12 @@ class LedgerDelegate(QStyledItemDelegate):
                 )
             elif col == TAGS:
                 self._text(
-                    painter, rect, pad, row.tags, self._small_font, child_muted
+                    painter,
+                    rect,
+                    pad,
+                    display_tags(row),
+                    self._small_font,
+                    child_muted,
                 )
             elif col == EXPENSE and (
                 row.amount < 0 or (combined and row.amount > 0)
@@ -556,7 +575,9 @@ class LedgerDelegate(QStyledItemDelegate):
                     category_color,
                 )
         elif col == TAGS:
-            self._text(painter, rect, pad, row.tags, self._small_font, muted)
+            self._text(
+                painter, rect, pad, display_tags(row), self._small_font, muted
+            )
         elif col == NUMBER:
             self._text(painter, rect, pad, row.number, self._small_font, muted)
         elif col == STATUS:
@@ -1216,7 +1237,7 @@ class LedgerWindow(QMainWindow):
         header.setSectionResizeMode(CATEGORY, QHeaderView.ResizeMode.Interactive)
         header.resizeSection(CATEGORY, 170)
         header.setSectionResizeMode(TAGS, QHeaderView.ResizeMode.Interactive)
-        header.resizeSection(TAGS, 140)
+        header.resizeSection(TAGS, 190)
         header.setSectionResizeMode(NUMBER, QHeaderView.ResizeMode.Interactive)
         header.resizeSection(NUMBER, 110)
         header.setSectionResizeMode(STATUS, QHeaderView.ResizeMode.Fixed)
@@ -1582,6 +1603,7 @@ class LedgerWindow(QMainWindow):
                         row.payment,
                         row.number,
                         row.tags,
+                        row.transfer_label,
                     )
                 )
             )

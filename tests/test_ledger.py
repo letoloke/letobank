@@ -35,6 +35,8 @@ from contapy.widgets.ledger import (
     INCOME,
     NUMBER,
     PAYEE,
+    TAGS,
+    LedgerModel,
     LedgerWindow,
     category_text_color,
     date_bounds,
@@ -146,6 +148,45 @@ class LedgerHintTests(unittest.TestCase):
         shortcuts["Ctrl+F"].activated.emit()
         self.app.processEvents()
         self.assertEqual(self.window.search_edit.selectedText(), "Test")
+
+    def test_transfer_rows_show_source_and_target(self) -> None:
+        source = self.window.account_id
+        target = self.store.add_account("prestamo1", "Loan", 0)
+        group = self.store.add_transfer(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=source,
+                payee="Transfer",
+                category_id=None,
+                amount=100,
+            ),
+            target,
+        )
+
+        source_rows = self.store.ledger_rows(source)
+        source_transfer = next(
+            row for row in source_rows if row.transfer_id == group
+        )
+        self.assertEqual(
+            source_transfer.transfer_label, "Checking->prestamo1"
+        )
+        self.assertEqual(source_transfer.tags, "transfer")
+
+        target_rows = self.store.ledger_rows(target)
+        target_transfer = next(
+            row for row in target_rows if row.transfer_id == group
+        )
+        self.assertEqual(
+            target_transfer.transfer_label, "Checking->prestamo1"
+        )
+
+        model = LedgerModel()
+        model.set_rows(source_rows)
+        index = model.index(source_rows.index(source_transfer), TAGS)
+        self.assertEqual(
+            model.data(index, Qt.ItemDataRole.DisplayRole),
+            "Checking->prestamo1",
+        )
 
     def test_search_ignores_accents_and_tildes(self) -> None:
         account = self.window.account_id

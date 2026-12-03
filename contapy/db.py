@@ -3429,7 +3429,17 @@ class DataStore:
                    CASE WHEN p.name IS NOT NULL AND p.name <> ''
                         THEN p.name || ' : ' || c.name ELSE c.name END
                        AS category_name,
-                   c.color AS category_color, c.kind AS category_kind
+                   c.color AS category_color, c.kind AS category_kind,
+                   (
+                       SELECT a2.name
+                       FROM transactions t2
+                       JOIN accounts a2 ON a2.id = t2.account_id
+                       WHERE t2.transfer_id = t.transfer_id
+                         AND t.transfer_id IS NOT NULL
+                         AND t2.id <> t.id
+                       ORDER BY t2.id
+                       LIMIT 1
+                   ) AS transfer_counterpart
             FROM transactions t
             JOIN accounts a ON a.id = t.account_id
             LEFT JOIN categories c ON c.id = t.category_id
@@ -3443,6 +3453,19 @@ class DataStore:
     @staticmethod
     def _to_transaction_row(r: sqlite3.Row, balance: float = 0.0) -> TransactionRow:
         transfer_id = r["transfer_id"]
+        amount = float(r["amount"])
+        counterpart = (
+            r["transfer_counterpart"]
+            if "transfer_counterpart" in r.keys()
+            else ""
+        ) or ""
+        if transfer_id and counterpart:
+            if amount < 0:
+                transfer_label = f"{r['account_name']}->{counterpart}"
+            else:
+                transfer_label = f"{counterpart}->{r['account_name']}"
+        else:
+            transfer_label = ""
         category_name = r["category_name"] or (
             "Transfer"
             if transfer_id and r["category_id"] is None
@@ -3458,7 +3481,7 @@ class DataStore:
             category_name=category_name,
             category_color=theme_category_color(r["category_name"], r["category_color"]),
             category_kind=r["category_kind"] or "expense",
-            amount=float(r["amount"]),
+            amount=amount,
             memo=r["memo"],
             cleared=bool(r["cleared"]),
             reconciled=bool(r["reconciled"]),
@@ -3469,6 +3492,7 @@ class DataStore:
             number=r["number"] or "",
             tags=r["tags"] or "",
             transfer_id=transfer_id,
+            transfer_label=transfer_label,
             balance=balance,
         )
 
@@ -3523,6 +3547,7 @@ class DataStore:
                         number=parent.number,
                         tags=split.tags,
                         transfer_id=parent.transfer_id,
+                        transfer_label=parent.transfer_label,
                         balance=0.0,
                         is_split_child=True,
                         split_parent_id=parent.id,
@@ -3544,7 +3569,17 @@ class DataStore:
                    c.color AS category_color, c.kind AS category_kind,
                    l.amount, l.memo, l.cleared, l.reconciled, l.remind,
                    l.flagged, l.voided, l.payment, l.number, l.tags,
-                   l.transfer_id
+                   l.transfer_id,
+                   (
+                       SELECT a2.name
+                       FROM transactions t2
+                       JOIN accounts a2 ON a2.id = t2.account_id
+                       WHERE t2.transfer_id = l.transfer_id
+                         AND l.transfer_id IS NOT NULL
+                         AND t2.id <> l.source_id
+                       ORDER BY t2.id
+                       LIMIT 1
+                   ) AS transfer_counterpart
             FROM transaction_lines l
             JOIN accounts a ON a.id = l.account_id
             LEFT JOIN categories c ON c.id = l.category_id
