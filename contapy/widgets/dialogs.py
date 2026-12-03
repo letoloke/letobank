@@ -22,6 +22,7 @@ from PySide6.QtGui import (
     QDesktopServices,
     QFont,
     QFontDatabase,
+    QGuiApplication,
     QIcon,
     QKeySequence,
     QPainter,
@@ -2304,6 +2305,24 @@ class PreferencesDialog(QDialog):
         footer.setFont(font(12, 400))
         footer.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(footer)
+
+        self._fit_to_screen()
+
+    def _fit_to_screen(self) -> None:
+        """Use as much vertical screen space as the dialog can safely take."""
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        available = screen.availableGeometry()
+        margin = 64
+        height = max(
+            self.minimumSizeHint().height(),
+            available.height() - margin,
+        )
+        height = min(height, available.height())
+        width = max(self.width(), self.sizeHint().width())
+        width = min(width, max(560, available.width() - margin))
+        self.resize(width, height)
 
     def _refresh_saved_themes(self, select: str | None = None) -> None:
         themes = custom_themes()
