@@ -1,4 +1,4 @@
-"""Pantallas del módulo de créditos personales."""
+"""Personal loan screens."""
 
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ from ..prestamos import (
 )
 from ..theme import C, font
 
-DISCLAIMER = "Cálculo estimado; el contrato prevalece."
+DISCLAIMER = "Estimated calculation; the contract prevails."
 
 
 def _qdate(value: str | date) -> QDate:
@@ -102,7 +102,7 @@ def _section(label: str) -> QLabel:
 
 
 class LoanContractDialog(QDialog):
-    """Alta y edición del contrato de un crédito."""
+    """Create and edit a loan contract."""
 
     def __init__(
         self,
@@ -118,11 +118,11 @@ class LoanContractDialog(QDialog):
         self.changed = False
         self.saved_account_id: int | None = None
         if self.loan is not None:
-            title = "Editar crédito"
+            title = "Edit loan"
         elif self.account is not None:
-            title = "Configurar crédito"
+            title = "Set up loan"
         else:
-            title = "Nuevo crédito"
+            title = "New loan"
         self.setWindowTitle(title)
         self.setModal(True)
         self.setMinimumSize(680, 760)
@@ -136,8 +136,8 @@ class LoanContractDialog(QDialog):
         root.addWidget(heading)
 
         subtitle = QLabel(
-            "Captura los datos del contrato. La app estima la tabla; puedes "
-            "corregir cada pago e interés al registrarlo. " + DISCLAIMER
+            "Enter the contract details. The app estimates the schedule; you can "
+            "correct each payment and interest when recording it. " + DISCLAIMER
         )
         subtitle.setWordWrap(True)
         subtitle.setFont(font(12, 400))
@@ -153,26 +153,26 @@ class LoanContractDialog(QDialog):
         form.setVerticalSpacing(8)
         form.setHorizontalSpacing(14)
 
-        form.addRow(_section("Identificación"))
+        form.addRow(_section("Identification"))
         self.institution_edit = QLineEdit()
-        self.institution_edit.setPlaceholderText("Banco o institución")
-        form.addRow("Institución", self.institution_edit)
+        self.institution_edit.setPlaceholderText("Bank or institution")
+        form.addRow("Institution", self.institution_edit)
 
         self.first_payment = QDateEdit()
         self.first_payment.setCalendarPopup(True)
         self.first_payment.setDisplayFormat("yyyy-MM-dd")
         self.first_payment.setDate(_qdate(add_months(date.today(), 1)))
-        form.addRow("Primer pago", self.first_payment)
+        form.addRow("First payment", self.first_payment)
 
-        form.addRow(_section("Importes y plazo"))
+        form.addRow(_section("Amounts and term"))
         self.principal_spin = _money_spin()
-        form.addRow("Monto del crédito", self.principal_spin)
+        form.addRow("Loan amount", self.principal_spin)
         self.total_spin = _money_spin()
-        form.addRow("Monto total a pagar", self.total_spin)
+        form.addRow("Total to pay", self.total_spin)
         self.term_spin = QSpinBox()
         self.term_spin.setRange(1, 600)
-        self.term_spin.setSuffix(" mensualidades")
-        form.addRow("Plazo", self.term_spin)
+        self.term_spin.setSuffix(" payments")
+        form.addRow("Term", self.term_spin)
 
         payment_row = QWidget()
         payment_layout = QHBoxLayout(payment_row)
@@ -180,57 +180,57 @@ class LoanContractDialog(QDialog):
         payment_layout.setSpacing(8)
         self.payment_spin = _money_spin()
         payment_layout.addWidget(self.payment_spin, 1)
-        self.suggest_button = QPushButton("Total ÷ plazo")
+        self.suggest_button = QPushButton("Total ÷ term")
         self.suggest_button.setAutoDefault(False)
         self.suggest_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.suggest_button.clicked.connect(self._suggest_payment)
         payment_layout.addWidget(self.suggest_button)
-        form.addRow("Pago mensual", payment_row)
+        form.addRow("Monthly payment", payment_row)
 
-        form.addRow(_section("Tasas"))
+        form.addRow(_section("Rates"))
         self.rate_spin = _percent_spin(0.0, 500.0)
-        form.addRow("Tasa anual ordinaria", self.rate_spin)
+        form.addRow("Annual rate", self.rate_spin)
         self.rate_type_combo = QComboBox()
-        self.rate_type_combo.addItem("Fija", "fixed")
+        self.rate_type_combo.addItem("Fixed", "fixed")
         self.rate_type_combo.addItem("Variable", "variable")
-        form.addRow("Tipo de tasa", self.rate_type_combo)
-        self.rate_vat_check = QCheckBox("La tasa ya incluye IVA")
+        form.addRow("Rate type", self.rate_type_combo)
+        self.rate_vat_check = QCheckBox("Rate includes VAT")
         form.addRow("", self.rate_vat_check)
         self.cat_edit = QLineEdit()
-        self.cat_edit.setPlaceholderText("Opcional, ej. 25.59")
+        self.cat_edit.setPlaceholderText("Optional, e.g. 25.59")
         form.addRow("CAT (%)", self.cat_edit)
         self.late_rate_spin = _percent_spin(0.0, 500.0)
-        form.addRow("Tasa moratoria anual", self.late_rate_spin)
+        form.addRow("Late annual rate", self.late_rate_spin)
         self.grace_spin = QSpinBox()
         self.grace_spin.setRange(0, 365)
-        self.grace_spin.setSuffix(" días")
-        form.addRow("Días de gracia", self.grace_spin)
+        self.grace_spin.setSuffix(" days")
+        form.addRow("Grace days", self.grace_spin)
         self.vat_spin = _percent_spin(16.0, 100.0)
-        form.addRow("IVA", self.vat_spin)
+        form.addRow("VAT", self.vat_spin)
 
-        form.addRow(_section("Comisión de apertura"))
+        form.addRow(_section("Opening commission"))
         self.commission_spin = _percent_spin(0.0, 100.0)
-        form.addRow("Comisión de apertura", self.commission_spin)
+        form.addRow("Opening commission", self.commission_spin)
         self.commission_base_combo = QComboBox()
-        self.commission_base_combo.addItem("Monto del crédito", "principal")
-        self.commission_base_combo.addItem("Monto total a pagar", "total")
-        form.addRow("Base de la comisión", self.commission_base_combo)
-        self.commission_vat_check = QCheckBox("La comisión lleva IVA")
+        self.commission_base_combo.addItem("Loan amount", "principal")
+        self.commission_base_combo.addItem("Total to pay", "total")
+        form.addRow("Commission base", self.commission_base_combo)
+        self.commission_vat_check = QCheckBox("Commission includes VAT")
         self.commission_vat_check.setChecked(True)
         form.addRow("", self.commission_vat_check)
         self.commission_timing_combo = QComboBox()
-        self.commission_timing_combo.addItem("Descontada del monto", "deducted")
-        self.commission_timing_combo.addItem("Pagada aparte", "separate")
-        self.commission_timing_combo.addItem("Financiada", "financed")
-        form.addRow("Momento de cobro", self.commission_timing_combo)
+        self.commission_timing_combo.addItem("Deducted from amount", "deducted")
+        self.commission_timing_combo.addItem("Paid separately", "separate")
+        self.commission_timing_combo.addItem("Financed", "financed")
+        form.addRow("Commission timing", self.commission_timing_combo)
 
-        form.addRow(_section("Pago anticipado"))
+        form.addRow(_section("Early payment"))
         self.prepay_partial_spin = _percent_spin(0.0, 100.0)
-        form.addRow("Comisión pago parcial", self.prepay_partial_spin)
+        form.addRow("Partial-payment commission", self.prepay_partial_spin)
         self.prepay_total_spin = _percent_spin(0.0, 100.0)
-        form.addRow("Comisión pago total", self.prepay_total_spin)
+        form.addRow("Full-payment commission", self.prepay_total_spin)
 
-        form.addRow(_section("Cobro"))
+        form.addRow(_section("Payment"))
         self.account_combo = QComboBox()
         for account in store.accounts():
             if account.kind == "Loan":
@@ -238,10 +238,10 @@ class LoanContractDialog(QDialog):
             if self.account_id is not None and account.id == self.account_id:
                 continue
             self.account_combo.addItem(account.name, account.id)
-        form.addRow("Cuenta de pago", self.account_combo)
+        form.addRow("Payment account", self.account_combo)
         self.notes_edit = QLineEdit()
-        self.notes_edit.setPlaceholderText("Notas del contrato")
-        form.addRow("Notas", self.notes_edit)
+        self.notes_edit.setPlaceholderText("Contract notes")
+        form.addRow("Notes", self.notes_edit)
 
         scroll.setWidget(body)
         root.addWidget(scroll, 1)
@@ -253,12 +253,12 @@ class LoanContractDialog(QDialog):
 
         self.buttons = QDialogButtonBox()
         cancel = self.buttons.addButton(
-            "Cancelar", QDialogButtonBox.ButtonRole.RejectRole
+            "Cancel", QDialogButtonBox.ButtonRole.RejectRole
         )
         cancel.setAutoDefault(False)
         cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         save = self.buttons.addButton(
-            "Guardar crédito", QDialogButtonBox.ButtonRole.AcceptRole
+            "Save loan", QDialogButtonBox.ButtonRole.AcceptRole
         )
         save.setProperty("role", "primary")
         save.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -334,15 +334,15 @@ class LoanContractDialog(QDialog):
         if loan.paid_count:
             self.principal_spin.setEnabled(False)
             self.principal_spin.setToolTip(
-                "El capital original no se cambia después de registrar pagos."
+                "The original principal cannot be changed after payments are recorded."
             )
             self.term_spin.setEnabled(False)
             self.term_spin.setToolTip(
-                "El plazo no se cambia después de registrar pagos."
+                "The term cannot be changed after payments are recorded."
             )
             self.first_payment.setEnabled(False)
             self.first_payment.setToolTip(
-                "El primer pago ya forma parte del historial."
+                "The first payment is already part of the history."
             )
 
     def _suggest_payment(self) -> None:
@@ -390,7 +390,7 @@ class LoanContractDialog(QDialog):
         total = values["total_to_pay"]
         if principal <= 0 or total <= 0:
             self.summary.setText(
-                "Captura el monto del crédito y el total a pagar. " + DISCLAIMER
+                "Enter the loan amount and total to pay. " + DISCLAIMER
             )
             self.summary.setStyleSheet(f"color:{C.ORANGE};")
             self.save_button.setEnabled(False)
@@ -425,13 +425,13 @@ class LoanContractDialog(QDialog):
         estimate = estimated_cost(rows, commission.total)
         contract_cost = round(total - principal, 2)
         difference = round(estimate - contract_cost, 2)
-        noun = "mensualidad" if len(rows) == 1 else "mensualidades"
+        noun = "payment" if len(rows) == 1 else "payments"
         self.summary.setText(
-            f"Pago {money(payment)} · {len(rows)} {noun} · "
-            f"comisión {money(commission.total)} · "
-            f"costo contrato {money(contract_cost)} · "
-            f"costo estimado {money(estimate)} "
-            f"(diferencia {money(difference)}).\n{DISCLAIMER}"
+            f"Payment {money(payment)} · {len(rows)} {noun} · "
+            f"commission {money(commission.total)} · "
+            f"contract cost {money(contract_cost)} · "
+            f"estimated cost {money(estimate)} "
+            f"(difference {money(difference)}).\n{DISCLAIMER}"
         )
         self.summary.setStyleSheet(f"color:{C.MUTED};")
         self.save_button.setEnabled(
@@ -442,17 +442,17 @@ class LoanContractDialog(QDialog):
         values = self._values()
         if not values["institution"]:
             QMessageBox.warning(
-                self, "Crédito", "Captura el nombre del banco o institución."
+                self, "Loan", "Enter the bank or institution name."
             )
             return
         if values["principal"] <= 0 or values["total_to_pay"] <= 0:
             QMessageBox.warning(
-                self, "Crédito", "Captura el monto y el total a pagar."
+                self, "Loan", "Enter the loan amount and total to pay."
             )
             return
         if values["payment_account_id"] is None:
             QMessageBox.warning(
-                self, "Crédito", "Elige la cuenta desde la que se pagará."
+                self, "Loan", "Choose the account that will pay."
             )
             return
         if values["payment"] <= 0:
@@ -468,7 +468,7 @@ class LoanContractDialog(QDialog):
                 account_id = self.loan.account_id
                 self.store.update_loan(account_id, **values)
         except Exception as exc:
-            QMessageBox.warning(self, "Crédito", str(exc))
+            QMessageBox.warning(self, "Loan", str(exc))
             return
         self.saved_account_id = account_id
         self.changed = True
@@ -476,7 +476,7 @@ class LoanContractDialog(QDialog):
 
 
 class LoanPaymentDialog(QDialog):
-    """Registra una mensualidad con importes reales y moratorio editable."""
+    """Record one installment with actual amounts and editable late fee."""
 
     def __init__(
         self,
@@ -492,9 +492,9 @@ class LoanPaymentDialog(QDialog):
         self.loan = store.loan(account_id)
         self.installment = store.loan_installment(account_id, installment_id)
         if self.loan is None or self.installment is None:
-            raise ValueError("La mensualidad no existe.")
+            raise ValueError("The installment does not exist.")
         self.payment: LoanPayment | None = None
-        self.setWindowTitle("Registrar pago")
+        self.setWindowTitle("Register payment")
         self.setModal(True)
         self.setMinimumWidth(520)
 
@@ -512,13 +512,13 @@ class LoanPaymentDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 16)
         root.setSpacing(10)
-        heading = QLabel(f"Mensualidad {self.installment.number}")
+        heading = QLabel(f"Installment {self.installment.number}")
         heading.setFont(font(18, 600))
         root.addWidget(heading)
         subtitle = QLabel(
-            f"Vence {format_date(self.installment.due_date)} · "
-            f"programado {money(self.installment.payment)}. "
-            "Puedes corregir el pago, el interés y el IVA reales. "
+            f"Due {format_date(self.installment.due_date)} · "
+            f"scheduled {money(self.installment.payment)}. "
+            "You can correct the actual payment, interest and VAT. "
             + DISCLAIMER
         )
         subtitle.setWordWrap(True)
@@ -533,7 +533,7 @@ class LoanPaymentDialog(QDialog):
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("yyyy-MM-dd")
         self.date_edit.setDate(QDate.currentDate())
-        form.addRow("Fecha real", self.date_edit)
+        form.addRow("Actual date", self.date_edit)
         self.account_combo = QComboBox()
         for account in store.accounts():
             if account.kind == "Loan":
@@ -544,20 +544,20 @@ class LoanPaymentDialog(QDialog):
         index = self.account_combo.findData(self.loan.payment_account_id)
         if index >= 0:
             self.account_combo.setCurrentIndex(index)
-        form.addRow("Cuenta de pago", self.account_combo)
+        form.addRow("Payment account", self.account_combo)
         self.amount_spin = _money_spin(
             round(self.installment.payment + estimated_late, 2)
         )
-        form.addRow("Monto pagado", self.amount_spin)
+        form.addRow("Amount paid", self.amount_spin)
         self.interest_spin = _money_spin(self.installment.interest)
-        form.addRow("Interés real", self.interest_spin)
+        form.addRow("Actual interest", self.interest_spin)
         self.vat_spin = _money_spin(self.installment.vat)
-        form.addRow("IVA real", self.vat_spin)
+        form.addRow("Actual VAT", self.vat_spin)
         self.late_spin = _money_spin(estimated_late)
-        form.addRow("Moratorio", self.late_spin)
+        form.addRow("Late fee", self.late_spin)
         self.notes_edit = QLineEdit()
-        self.notes_edit.setPlaceholderText("Notas del pago")
-        form.addRow("Notas", self.notes_edit)
+        self.notes_edit.setPlaceholderText("Payment notes")
+        form.addRow("Notes", self.notes_edit)
         root.addLayout(form)
 
         self.calculation = QLabel()
@@ -567,12 +567,12 @@ class LoanPaymentDialog(QDialog):
 
         self.buttons = QDialogButtonBox()
         cancel = self.buttons.addButton(
-            "Cancelar", QDialogButtonBox.ButtonRole.RejectRole
+            "Cancel", QDialogButtonBox.ButtonRole.RejectRole
         )
         cancel.setAutoDefault(False)
         cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         save = self.buttons.addButton(
-            "Registrar pago", QDialogButtonBox.ButtonRole.AcceptRole
+            "Register payment", QDialogButtonBox.ButtonRole.AcceptRole
         )
         save.setProperty("role", "primary")
         save.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -599,11 +599,11 @@ class LoanPaymentDialog(QDialog):
         )
         balance = round(self.loan.balance - principal, 2)
         self.calculation.setText(
-            f"Capital aplicado {money(principal)} · "
-            f"saldo después del pago {money(max(0.0, balance))}"
+            f"Principal applied {money(principal)} · "
+            f"balance after payment {money(max(0.0, balance))}"
             + (
-                "\nEl pago no cubre intereses, IVA y moratorio; el capital "
-                "aumentará."
+                "\nThe payment does not cover interest, VAT and late fee; "
+                "principal will increase."
                 if principal < 0
                 else ""
             )
@@ -615,7 +615,7 @@ class LoanPaymentDialog(QDialog):
     def accept(self) -> None:
         if self.account_combo.currentData() is None:
             QMessageBox.warning(
-                self, "Pago", "Elige la cuenta desde la que se paga."
+                self, "Payment", "Choose the account that pays."
             )
             return
         try:
@@ -631,13 +631,13 @@ class LoanPaymentDialog(QDialog):
                 notes=self.notes_edit.text().strip(),
             )
         except Exception as exc:
-            QMessageBox.warning(self, "Pago", str(exc))
+            QMessageBox.warning(self, "Payment", str(exc))
             return
         super().accept()
 
 
 class LoanEarlyPaymentDialog(QDialog):
-    """Abono a capital con comisión de prepago."""
+    """Principal payment with a prepayment commission."""
 
     def __init__(
         self,
@@ -650,22 +650,22 @@ class LoanEarlyPaymentDialog(QDialog):
         self.account_id = account_id
         self.loan = store.loan(account_id)
         if self.loan is None:
-            raise ValueError("El crédito no existe.")
+            raise ValueError("The loan does not exist.")
         self.payment: LoanPayment | None = None
-        self.setWindowTitle("Pago anticipado")
+        self.setWindowTitle("Early payment")
         self.setModal(True)
         self.setMinimumWidth(480)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 16)
         root.setSpacing(10)
-        heading = QLabel("Pago anticipado a capital")
+        heading = QLabel("Early principal payment")
         heading.setFont(font(18, 600))
         root.addWidget(heading)
         subtitle = QLabel(
-            f"Saldo pendiente {money(self.loan.balance)}. El abono recalcula "
-            "las mensualidades restantes; la comisión depende de si liquida "
-            "el crédito. " + DISCLAIMER
+            f"Outstanding balance {money(self.loan.balance)}. The payment recalculates "
+            "the remaining installments; the commission depends on whether it "
+            "pays off the loan. " + DISCLAIMER
         )
         subtitle.setWordWrap(True)
         subtitle.setFont(font(12, 400))
@@ -679,7 +679,7 @@ class LoanEarlyPaymentDialog(QDialog):
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("yyyy-MM-dd")
         self.date_edit.setDate(QDate.currentDate())
-        form.addRow("Fecha real", self.date_edit)
+        form.addRow("Actual date", self.date_edit)
         self.account_combo = QComboBox()
         for account in store.accounts():
             if account.kind == "Loan" or account.id == account_id:
@@ -688,13 +688,13 @@ class LoanEarlyPaymentDialog(QDialog):
         index = self.account_combo.findData(self.loan.payment_account_id)
         if index >= 0:
             self.account_combo.setCurrentIndex(index)
-        form.addRow("Cuenta de pago", self.account_combo)
+        form.addRow("Payment account", self.account_combo)
         self.amount_spin = _money_spin()
         self.amount_spin.setMaximum(self.loan.balance)
-        form.addRow("Abono a capital", self.amount_spin)
+        form.addRow("Principal payment", self.amount_spin)
         self.notes_edit = QLineEdit()
-        self.notes_edit.setPlaceholderText("Notas del abono")
-        form.addRow("Notas", self.notes_edit)
+        self.notes_edit.setPlaceholderText("Payment notes")
+        form.addRow("Notes", self.notes_edit)
         root.addLayout(form)
 
         self.calculation = QLabel()
@@ -704,12 +704,12 @@ class LoanEarlyPaymentDialog(QDialog):
 
         self.buttons = QDialogButtonBox()
         cancel = self.buttons.addButton(
-            "Cancelar", QDialogButtonBox.ButtonRole.RejectRole
+            "Cancel", QDialogButtonBox.ButtonRole.RejectRole
         )
         cancel.setAutoDefault(False)
         cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         save = self.buttons.addButton(
-            "Registrar abono", QDialogButtonBox.ButtonRole.AcceptRole
+            "Register payment", QDialogButtonBox.ButtonRole.AcceptRole
         )
         save.setProperty("role", "primary")
         save.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -731,17 +731,17 @@ class LoanEarlyPaymentDialog(QDialog):
         vat = round(commission * self.loan.vat_rate, 2)
         cash = round(amount + commission + vat, 2)
         self.calculation.setText(
-            f"Comisión {money(commission)} + IVA {money(vat)} · "
-            f"efectivo a pagar {money(cash)} · "
-            f"saldo después {money(max(0.0, self.loan.balance - amount))}"
-            + ("\nEste abono liquida el crédito." if total else "")
+            f"Commission {money(commission)} + VAT {money(vat)} · "
+            f"cash to pay {money(cash)} · "
+            f"balance after {money(max(0.0, self.loan.balance - amount))}"
+            + ("\nThis payment pays off the loan." if total else "")
         )
         self.calculation.setStyleSheet(f"color:{C.MUTED};")
 
     def accept(self) -> None:
         if self.account_combo.currentData() is None:
             QMessageBox.warning(
-                self, "Pago anticipado", "Elige la cuenta de pago."
+                self, "Early payment", "Choose the payment account."
             )
             return
         try:
@@ -753,13 +753,13 @@ class LoanEarlyPaymentDialog(QDialog):
                 notes=self.notes_edit.text().strip(),
             )
         except Exception as exc:
-            QMessageBox.warning(self, "Pago anticipado", str(exc))
+            QMessageBox.warning(self, "Early payment", str(exc))
             return
         super().accept()
 
 
 class LoanDetailDialog(QDialog):
-    """Detalle del contrato, tabla de amortización e historial de pagos."""
+    """Contract detail, amortization schedule and payment history."""
 
     def __init__(
         self,
@@ -772,10 +772,10 @@ class LoanDetailDialog(QDialog):
         self.account_id = account_id
         self.loan = store.loan(account_id)
         if self.loan is None:
-            raise ValueError("El crédito no existe.")
+            raise ValueError("The loan does not exist.")
         self.changed = False
         self.posted = False
-        self.setWindowTitle(f"Crédito — {self.loan.institution}")
+        self.setWindowTitle(f"Loan — {self.loan.institution}")
         self.setModal(True)
         self.setMinimumSize(900, 650)
 
@@ -796,13 +796,13 @@ class LoanDetailDialog(QDialog):
         self.schedule.setHorizontalHeaderLabels(
             [
                 "#",
-                "Vence",
-                "Pago",
-                "Interés",
-                "IVA",
-                "Capital",
-                "Saldo",
-                "Estado",
+                "Due",
+                "Payment",
+                "Interest",
+                "VAT",
+                "Principal",
+                "Balance",
+                "Status",
             ]
         )
         self.schedule.verticalHeader().setVisible(False)
@@ -825,19 +825,19 @@ class LoanDetailDialog(QDialog):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(7, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(7, 160)
-        self.tabs.addTab(self.schedule, "Amortización")
+        self.tabs.addTab(self.schedule, "Amortization")
 
         self.payments_table = QTableWidget(0, 8)
         self.payments_table.setHorizontalHeaderLabels(
             [
-                "Fecha",
-                "Monto",
-                "Capital",
-                "Interés",
-                "IVA",
-                "Moratorio",
-                "Comisión",
-                "Notas",
+                "Date",
+                "Amount",
+                "Principal",
+                "Interest",
+                "VAT",
+                "Late fee",
+                "Commission",
+                "Notes",
             ]
         )
         self.payments_table.verticalHeader().setVisible(False)
@@ -856,7 +856,7 @@ class LoanDetailDialog(QDialog):
         for column in (1, 2, 3, 4, 5, 6):
             pheader.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         pheader.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
-        self.tabs.addTab(self.payments_table, "Pagos")
+        self.tabs.addTab(self.payments_table, "Payments")
         root.addWidget(self.tabs, 1)
 
         self.summary = QLabel()
@@ -866,28 +866,28 @@ class LoanDetailDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        self.pay_button = QPushButton("Registrar pago")
+        self.pay_button = QPushButton("Register payment")
         self.pay_button.setAutoDefault(False)
         self.pay_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pay_button.clicked.connect(self._pay)
         buttons.addWidget(self.pay_button)
-        self.early_button = QPushButton("Pago anticipado…")
+        self.early_button = QPushButton("Early payment…")
         self.early_button.setAutoDefault(False)
         self.early_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.early_button.clicked.connect(self._early)
         buttons.addWidget(self.early_button)
-        self.commission_button = QPushButton("Registrar comisión apertura")
+        self.commission_button = QPushButton("Post opening commission")
         self.commission_button.setAutoDefault(False)
         self.commission_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.commission_button.clicked.connect(self._post_commission)
         buttons.addWidget(self.commission_button)
-        self.edit_button = QPushButton("Editar contrato…")
+        self.edit_button = QPushButton("Edit contract…")
         self.edit_button.setAutoDefault(False)
         self.edit_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.edit_button.clicked.connect(self._edit)
         buttons.addWidget(self.edit_button)
         buttons.addStretch(1)
-        close = QPushButton("Cerrar")
+        close = QPushButton("Close")
         close.setAutoDefault(False)
         close.setCursor(Qt.CursorShape.PointingHandCursor)
         close.clicked.connect(self.accept)
@@ -917,18 +917,18 @@ class LoanDetailDialog(QDialog):
             2,
         )
         self.subtitle.setText(
-            f"Capital {money(self.loan.principal)} · total contrato "
-            f"{money(self.loan.total_to_pay)} · pago {money(self.loan.payment)} · "
-            f"tasa {self.loan.annual_rate:.2f}% · CAT "
+            f"Principal {money(self.loan.principal)} · contract total "
+            f"{money(self.loan.total_to_pay)} · payment {money(self.loan.payment)} · "
+            f"rate {self.loan.annual_rate:.2f}% · CAT "
             f"{'—' if self.loan.cat is None else f'{self.loan.cat:.2f}%'} · "
-            f"saldo {money(self.loan.balance)}"
+            f"balance {money(self.loan.balance)}"
         )
         self.summary.setText(
-            f"Comisión apertura {money(commission.total)} "
+            f"Opening commission {money(commission.total)} "
             f"({self._commission_state()}) · "
-            f"costo contrato {money(contract_cost)} · "
-            f"costo estimado {money(estimate)} · "
-            f"{self.loan.remaining_count} mensualidad(es) pendientes. "
+            f"contract cost {money(contract_cost)} · "
+            f"estimated cost {money(estimate)} · "
+            f"{self.loan.remaining_count} installment(s) remaining. "
             + DISCLAIMER
         )
         self.summary.setStyleSheet(f"color:{C.MUTED};")
@@ -950,17 +950,17 @@ class LoanDetailDialog(QDialog):
             self.schedule.setItem(row, 5, _money_item(item.principal))
             self.schedule.setItem(row, 6, _money_item(item.balance))
             if item.paid:
-                status = f"Pagada {format_date(item.paid_date)}"
+                status = f"Paid {format_date(item.paid_date)}"
             else:
                 due = date.fromisoformat(item.due_date)
                 if due < today:
-                    status = "Vencida"
+                    status = "Overdue"
                 elif due == today:
-                    status = "Vence hoy"
+                    status = "Due today"
                 else:
-                    status = "Pendiente"
+                    status = "Pending"
             status_item = QTableWidgetItem(status)
-            if status == "Vencida":
+            if status == "Overdue":
                 status_item.setForeground(QColor(C.ORANGE))
             elif item.paid:
                 status_item.setForeground(QColor(C.GREEN))
@@ -984,24 +984,24 @@ class LoanDetailDialog(QDialog):
         self.pay_button.setEnabled(self.loan.balance > 0 and self.loan.remaining_count > 0)
         self.early_button.setEnabled(self.loan.balance > 0)
         state = self._commission_state()
-        self.commission_button.setEnabled(state == "pendiente")
+        self.commission_button.setEnabled(state == "pending")
         self.commission_button.setText(
-            "Registrar comisión apertura"
-            if state == "pendiente"
-            else f"Comisión {state}"
+            "Post opening commission"
+            if state == "pending"
+            else f"Commission {state}"
         )
 
     def _commission_state(self) -> str:
         if self.loan is None:
-            return "pendiente"
+            return "pending"
         if self.loan.commission_timing == "financed":
-            return "financiada"
+            return "financed"
         if self.loan.commission_posted:
-            return "registrada"
-        return "pendiente"
+            return "posted"
+        return "pending"
 
     def _post_commission(self) -> None:
-        if self.loan is None or self._commission_state() != "pendiente":
+        if self.loan is None or self._commission_state() != "pending":
             return
         commission = opening_commission(
             self.loan.principal,
@@ -1015,9 +1015,9 @@ class LoanDetailDialog(QDialog):
             return
         answer = QMessageBox.question(
             self,
-            "Comisión de apertura",
-            f"¿Registrar la comisión de apertura de {money(commission.total)} "
-            f"como gasto en {self.loan.payment_account_name}?",
+            "Opening commission",
+            f"Post the opening commission of {money(commission.total)} "
+            f"as an expense in {self.loan.payment_account_name}?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Yes,
         )
@@ -1026,7 +1026,7 @@ class LoanDetailDialog(QDialog):
         try:
             self.store.post_loan_commission(self.account_id)
         except Exception as exc:
-            QMessageBox.warning(self, "Comisión de apertura", str(exc))
+            QMessageBox.warning(self, "Opening commission", str(exc))
             return
         self.posted = True
         self.changed = True
@@ -1054,7 +1054,7 @@ class LoanDetailDialog(QDialog):
         installment = self._selected_installment()
         if installment is None or installment.paid:
             QMessageBox.information(
-                self, "Pago", "No hay una mensualidad pendiente."
+                self, "Payment", "There is no pending installment."
             )
             return
         dialog = LoanPaymentDialog(
@@ -1080,23 +1080,23 @@ class LoanDetailDialog(QDialog):
 
 
 class LoanAlertsDialog(QDialog):
-    """Configura los días de aviso y los avisos de atraso."""
+    """Configure alert days and overdue alerts."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.changed = False
-        self.setWindowTitle("Avisos de créditos")
+        self.setWindowTitle("Loan alerts")
         self.setModal(True)
         self.setMinimumWidth(420)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 16)
         root.setSpacing(10)
-        heading = QLabel("Avisos de créditos")
+        heading = QLabel("Loan alerts")
         heading.setFont(font(18, 600))
         root.addWidget(heading)
         text = QLabel(
-            "Días antes del vencimiento en los que quieres ver un aviso. "
-            "Sepáralos con comas; 0 es el día del vencimiento."
+            "Days before the due date when you want an alert. "
+            "Separate them with commas; 0 is the due date."
         )
         text.setWordWrap(True)
         text.setFont(font(12, 400))
@@ -1107,16 +1107,16 @@ class LoanAlertsDialog(QDialog):
         )
         self.days_edit.setPlaceholderText("7, 3, 0")
         root.addWidget(self.days_edit)
-        self.overdue_check = QCheckBox("Mostrar avisos de mensualidades vencidas")
+        self.overdue_check = QCheckBox("Show overdue installment alerts")
         self.overdue_check.setChecked(loan_overdue_alerts())
         root.addWidget(self.overdue_check)
         buttons = QDialogButtonBox()
         cancel = buttons.addButton(
-            "Cancelar", QDialogButtonBox.ButtonRole.RejectRole
+            "Cancel", QDialogButtonBox.ButtonRole.RejectRole
         )
         cancel.setAutoDefault(False)
         save = buttons.addButton(
-            "Guardar", QDialogButtonBox.ButtonRole.AcceptRole
+            "Save", QDialogButtonBox.ButtonRole.AcceptRole
         )
         save.setProperty("role", "primary")
         buttons.rejected.connect(self.reject)
@@ -1133,19 +1133,19 @@ class LoanAlertsDialog(QDialog):
                 day = int(part)
             except ValueError:
                 QMessageBox.warning(
-                    self, "Avisos", f"Día no válido: {part}"
+                    self, "Alerts", f"Invalid day: {part}"
                 )
                 return
             if not 0 <= day <= 365:
                 QMessageBox.warning(
-                    self, "Avisos", "Los días deben estar entre 0 y 365."
+                    self, "Alerts", "Days must be between 0 and 365."
                 )
                 return
             if day not in days:
                 days.append(day)
         if not days:
             QMessageBox.warning(
-                self, "Avisos", "Agrega al menos un día de aviso."
+                self, "Alerts", "Add at least one alert day."
             )
             return
         remember_loan_alert_days(days)
@@ -1155,7 +1155,7 @@ class LoanAlertsDialog(QDialog):
 
 
 class LoansDialog(QDialog):
-    """Lista de créditos, avisos y acciones principales."""
+    """Loan list, alerts and main actions."""
 
     def __init__(
         self,
@@ -1167,19 +1167,19 @@ class LoansDialog(QDialog):
         self.store = store
         self.changed = False
         self.posted = False
-        self.setWindowTitle("Créditos")
+        self.setWindowTitle("Loans")
         self.setModal(True)
         self.setMinimumSize(900, 620)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 16)
         root.setSpacing(9)
-        heading = QLabel("Créditos")
+        heading = QLabel("Loans")
         heading.setFont(font(18, 600))
         root.addWidget(heading)
         subtitle = QLabel(
-            "Contratos, tabla de amortización, pagos por transferencia y "
-            "avisos de vencimiento. " + DISCLAIMER
+            "Contracts, amortization schedules, transfer payments and "
+            "due-date alerts. " + DISCLAIMER
         )
         subtitle.setWordWrap(True)
         subtitle.setFont(font(12, 400))
@@ -1187,9 +1187,9 @@ class LoansDialog(QDialog):
         root.addWidget(subtitle)
 
         alerts_title = QHBoxLayout()
-        alerts_title.addWidget(_section("Avisos"))
+        alerts_title.addWidget(_section("Alerts"))
         alerts_title.addStretch(1)
-        self.alerts_button = QPushButton("Configurar avisos…")
+        self.alerts_button = QPushButton("Configure alerts…")
         self.alerts_button.setAutoDefault(False)
         self.alerts_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.alerts_button.clicked.connect(self._configure_alerts)
@@ -1203,7 +1203,7 @@ class LoansDialog(QDialog):
 
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
-            ["Institución", "Saldo", "Pago", "Próximo pago", "Pendientes", "Estado"]
+            ["Institution", "Balance", "Payment", "Next payment", "Remaining", "Status"]
         )
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
@@ -1228,33 +1228,33 @@ class LoansDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        self.new_button = QPushButton("Nuevo crédito…")
+        self.new_button = QPushButton("New loan…")
         self.new_button.setAutoDefault(False)
         self.new_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.new_button.clicked.connect(self._new)
         buttons.addWidget(self.new_button)
-        self.open_button = QPushButton("Abrir…")
+        self.open_button = QPushButton("Open…")
         self.open_button.setAutoDefault(False)
         self.open_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_button.clicked.connect(self._open)
         buttons.addWidget(self.open_button)
-        self.pay_button = QPushButton("Registrar pago")
+        self.pay_button = QPushButton("Register payment")
         self.pay_button.setAutoDefault(False)
         self.pay_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pay_button.clicked.connect(self._pay)
         buttons.addWidget(self.pay_button)
-        self.early_button = QPushButton("Pago anticipado…")
+        self.early_button = QPushButton("Early payment…")
         self.early_button.setAutoDefault(False)
         self.early_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.early_button.clicked.connect(self._early)
         buttons.addWidget(self.early_button)
-        self.edit_button = QPushButton("Editar…")
+        self.edit_button = QPushButton("Edit…")
         self.edit_button.setAutoDefault(False)
         self.edit_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.edit_button.clicked.connect(self._edit)
         buttons.addWidget(self.edit_button)
         buttons.addStretch(1)
-        close = QPushButton("Cerrar")
+        close = QPushButton("Close")
         close.setAutoDefault(False)
         close.setCursor(Qt.CursorShape.PointingHandCursor)
         close.clicked.connect(self.accept)
@@ -1295,7 +1295,7 @@ class LoansDialog(QDialog):
                 self.table.setItem(row, 2, QTableWidgetItem("—"))
                 self.table.setItem(row, 3, QTableWidgetItem("—"))
                 self.table.setItem(row, 4, QTableWidgetItem("—"))
-                status = "Sin contrato"
+                status = "No contract"
             else:
                 self.table.setItem(row, 2, _money_item(loan.payment))
                 self.table.setItem(
@@ -1309,17 +1309,17 @@ class LoansDialog(QDialog):
                     row, 4, QTableWidgetItem(str(loan.remaining_count))
                 )
                 if loan.balance <= 0.005:
-                    status = "Liquidado"
+                    status = "Paid off"
                 elif loan.next_due and date.fromisoformat(loan.next_due) < today:
-                    status = "Vencido"
+                    status = "Overdue"
                 else:
-                    status = "Activo"
+                    status = "Active"
             status_item = QTableWidgetItem(status)
-            if status == "Vencido":
+            if status == "Overdue":
                 status_item.setForeground(QColor(C.ORANGE))
-            elif status == "Liquidado":
+            elif status == "Paid off":
                 status_item.setForeground(QColor(C.GREEN))
-            elif status == "Sin contrato":
+            elif status == "No contract":
                 status_item.setForeground(QColor(C.MUTED))
             self.table.setItem(row, 5, status_item)
 
@@ -1328,7 +1328,7 @@ class LoansDialog(QDialog):
             loan_alert_days(), include_overdue=loan_overdue_alerts()
         )
         if not alerts:
-            item = QListWidgetItem("Sin avisos de créditos.")
+            item = QListWidgetItem("No loan alerts.")
             item.setForeground(
                 QColor(C.MUTED)
             )
@@ -1336,7 +1336,7 @@ class LoansDialog(QDialog):
         else:
             for alert in alerts:
                 text = (
-                    f"{alert.account_name} · mensualidad {alert.installment_number} "
+                    f"{alert.account_name} · installment {alert.installment_number} "
                     f"· {format_date(alert.due_date)} · {alert.message}"
                 )
                 item = QListWidgetItem(text)
@@ -1377,9 +1377,9 @@ class LoansDialog(QDialog):
         loan = self._selected_loan()
         has_account = account_id is not None
         self.open_button.setEnabled(has_account)
-        self.open_button.setText("Abrir…" if loan is not None else "Configurar…")
+        self.open_button.setText("Open…" if loan is not None else "Set up…")
         self.edit_button.setEnabled(has_account)
-        self.edit_button.setText("Editar…" if loan is not None else "Configurar…")
+        self.edit_button.setText("Edit…" if loan is not None else "Set up…")
         self.pay_button.setEnabled(
             loan is not None and loan.balance > 0 and loan.remaining_count > 0
         )
@@ -1444,7 +1444,7 @@ class LoansDialog(QDialog):
         ]
         if not pending:
             QMessageBox.information(
-                self, "Pago", "No hay mensualidades pendientes."
+                self, "Payment", "There are no pending installments."
             )
             return
         dialog = LoanPaymentDialog(

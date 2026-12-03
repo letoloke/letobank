@@ -1,4 +1,4 @@
-"""Cálculos y persistencia del módulo de créditos."""
+"""Loan calculations and persistence."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ class LoanStoreTests(unittest.TestCase):
         self.addCleanup(self.store.close)
         self.bank = self.store.add_account("Banamex", "Bank", 100_000)
         self.account_id = self.store.add_loan(
-            "Crédito personal",
+            "Personal loan",
             37_000,
             40_213.92,
             6,
@@ -170,7 +170,7 @@ class LoanStoreTests(unittest.TestCase):
     def test_early_payment_applies_commission_and_rebuilds(self) -> None:
         self.store.update_loan(
             self.account_id,
-            "Crédito personal",
+            "Personal loan",
             37_000,
             40_213.92,
             6,
@@ -222,7 +222,7 @@ class LoanStoreTests(unittest.TestCase):
     def test_financed_commission_cannot_be_posted_as_expense(self) -> None:
         self.store.update_loan(
             self.account_id,
-            "Crédito personal",
+            "Personal loan",
             37_000,
             40_213.92,
             6,
@@ -243,7 +243,7 @@ class LoanStoreTests(unittest.TestCase):
     def test_alerts_include_due_and_overdue_late_fee(self) -> None:
         today = date.today()
         due_id = self.store.add_loan(
-            "Crédito vence hoy",
+            "Due today loan",
             1_000,
             1_000,
             1,
@@ -255,7 +255,7 @@ class LoanStoreTests(unittest.TestCase):
             payment=1_000,
         )
         overdue_id = self.store.add_loan(
-            "Crédito vencido",
+            "Overdue loan",
             1_000,
             1_000,
             1,
@@ -276,9 +276,9 @@ class LoanStoreTests(unittest.TestCase):
         self.assertGreater(overdue.late_fee, 0)
 
     def test_existing_loan_account_can_be_set_up(self) -> None:
-        account_id = self.store.add_account("Crédito existente", "Loan", -5_000)
+        account_id = self.store.add_account("Existing loan", "Loan", -5_000)
         loan_id = self.store.add_loan(
-            "Crédito existente",
+            "Existing loan",
             5_000,
             5_000,
             5,

@@ -1,4 +1,4 @@
-"""Pruebas headless de las pantallas de créditos."""
+"""Headless tests for the loan screens."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ class LoanDialogTests(unittest.TestCase):
 
     def make_loan(self) -> int:
         return self.store.add_loan(
-            "Crédito personal",
+            "Personal loan",
             37_000,
             40_213.92,
             6,
@@ -55,7 +55,7 @@ class LoanDialogTests(unittest.TestCase):
     def test_contract_dialog_creates_account_and_schedule(self) -> None:
         dialog = LoanContractDialog(self.store)
         self.addCleanup(dialog.deleteLater)
-        dialog.institution_edit.setText("Crédito nuevo")
+        dialog.institution_edit.setText("New loan")
         dialog.principal_spin.setValue(37_000)
         dialog.total_spin.setValue(40_213.92)
         dialog.term_spin.setValue(6)
@@ -76,7 +76,7 @@ class LoanDialogTests(unittest.TestCase):
 
     def test_manager_lists_configured_and_unconfigured_loans(self) -> None:
         configured = self.make_loan()
-        pending = self.store.add_account("Crédito sin contrato", "Loan", -1_000)
+        pending = self.store.add_account("Unconfigured loan", "Loan", -1_000)
         dialog = LoansDialog(self.store)
         self.addCleanup(dialog.deleteLater)
 
@@ -85,14 +85,14 @@ class LoanDialogTests(unittest.TestCase):
             dialog.table.item(row, 0).text()
             for row in range(dialog.table.rowCount())
         ]
-        self.assertIn("Crédito personal", names)
-        self.assertIn("Crédito sin contrato", names)
+        self.assertIn("Personal loan", names)
+        self.assertIn("Unconfigured loan", names)
 
         dialog._select(configured)
-        self.assertEqual(dialog.edit_button.text(), "Editar…")
+        self.assertEqual(dialog.edit_button.text(), "Edit…")
         self.assertTrue(dialog.pay_button.isEnabled())
         dialog._select(pending)
-        self.assertEqual(dialog.edit_button.text(), "Configurar…")
+        self.assertEqual(dialog.edit_button.text(), "Set up…")
         self.assertFalse(dialog.pay_button.isEnabled())
 
     def test_detail_and_payment_dialog_post_a_payment(self) -> None:
@@ -111,7 +111,7 @@ class LoanDialogTests(unittest.TestCase):
 
         detail._reload()
         self.assertEqual(detail.schedule.rowCount(), 6)
-        self.assertEqual(detail.schedule.item(0, 7).text()[:6], "Pagada")
+        self.assertTrue(detail.schedule.item(0, 7).text().startswith("Paid"))
         self.assertEqual(detail.payments_table.rowCount(), 1)
 
     def test_alert_settings_are_persisted(self) -> None:
@@ -130,7 +130,7 @@ class LoanDialogTests(unittest.TestCase):
     def test_main_window_exposes_the_credit_manager(self) -> None:
         window = MainWindow(self.store)
         self.addCleanup(window.close)
-        self.assertEqual(window.act_loans.text(), "Créditos…")
+        self.assertEqual(window.act_loans.text(), "Loans…")
 
 
 if __name__ == "__main__":

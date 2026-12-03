@@ -992,9 +992,9 @@ class DataStore:
             self.conn.execute("UPDATE accounts SET sort_order=? WHERE id=?", (order, item.id))
         self.conn.commit()
 
-    # ---------------------------------------------------------------- créditos
+    # ---------------------------------------------------------------- loans
     def loans(self) -> list[Loan]:
-        """Créditos configurados, con su saldo y estado de mensualidades."""
+        """Configured loans with their balance and installment status."""
         result: list[Loan] = []
         for row in self._rows(
             "SELECT account_id FROM personal_loans ORDER BY account_id"
@@ -1151,24 +1151,24 @@ class DataStore:
         notes: str = "",
         account_id: int | None = None,
     ) -> int:
-        """Crea la cuenta Loan, el contrato y sus mensualidades."""
+        """Create the Loan account, contract and installments."""
         name = institution.strip()
         if not name:
-            raise ValueError("El nombre de la institución es obligatorio.")
+            raise ValueError("Institution name is required.")
         principal = round(float(principal), 2)
         total_to_pay = round(float(total_to_pay), 2)
         term_months = int(term_months)
         if principal <= 0:
-            raise ValueError("El monto del crédito debe ser mayor que cero.")
+            raise ValueError("The loan amount must be greater than zero.")
         if total_to_pay <= 0:
-            raise ValueError("El monto total a pagar debe ser mayor que cero.")
+            raise ValueError("The total to pay must be greater than zero.")
         if term_months <= 0:
-            raise ValueError("El plazo debe tener al menos una mensualidad.")
+            raise ValueError("The term must have at least one payment.")
         if payment_account_id is None:
-            raise ValueError("Elige una cuenta de pago válida.")
+            raise ValueError("Choose a valid payment account.")
         payment_account = self.account(int(payment_account_id))
         if payment_account is None or payment_account.kind == "Loan":
-            raise ValueError("Elige una cuenta de pago válida.")
+            raise ValueError("Choose a valid payment account.")
         payment = (
             round(float(payment), 2)
             if payment > 0
@@ -1188,14 +1188,14 @@ class DataStore:
         existing = {account.name.casefold() for account in self.accounts()}
         if account_id is None:
             if name.casefold() in existing:
-                raise ValueError(f"Ya existe una cuenta llamada “{name}”.")
+                raise ValueError(f"An account named “{name}” already exists.")
             account_id = self.add_account(name, "Loan", -principal)
         else:
             account = self.account(account_id)
             if account is None or account.kind != "Loan":
-                raise ValueError("La cuenta no es de tipo Loan.")
+                raise ValueError("The account is not a Loan account.")
             if self.loan(account_id) is not None:
-                raise ValueError("Esta cuenta ya tiene un contrato.")
+                raise ValueError("This account already has a contract.")
             has_transactions = self.conn.execute(
                 "SELECT 1 FROM transactions WHERE account_id=? LIMIT 1",
                 (account_id,),
@@ -1288,7 +1288,7 @@ class DataStore:
     ) -> None:
         loan = self.loan(account_id)
         if loan is None:
-            raise ValueError("El crédito no existe.")
+            raise ValueError("The loan does not exist.")
         principal = round(float(principal), 2)
         total_to_pay = round(float(total_to_pay), 2)
         term_months = int(term_months)
@@ -1299,15 +1299,15 @@ class DataStore:
         )
         payments = self.loan_payments(account_id)
         if payments:
-            # No cambiamos el capital original ni el abono inicial una vez
-            # registrados pagos; el usuario corrige el pago, no la historia.
+            # Keep the original principal and opening balance once payments
+            # exist; the user corrects the payment, not the history.
             principal = loan.principal
             total_to_pay = max(total_to_pay, principal)
         if payment_account_id is None:
-            raise ValueError("Elige una cuenta de pago válida.")
+            raise ValueError("Choose a valid payment account.")
         payment_account = self.account(int(payment_account_id))
         if payment_account is None or payment_account.kind == "Loan":
-            raise ValueError("Elige una cuenta de pago válida.")
+            raise ValueError("Choose a valid payment account.")
 
         pending = []
         balance = 0.0
@@ -1417,7 +1417,7 @@ class DataStore:
         self.conn.commit()
 
     def delete_loan(self, account_id: int) -> None:
-        """Elimina el contrato y sus mensualidades; conserva la cuenta."""
+        """Delete the contract and installments; keep the account."""
         self.conn.execute("DELETE FROM personal_loan_installments WHERE account_id=?", (account_id,))
         self.conn.execute("DELETE FROM personal_loan_payments WHERE account_id=?", (account_id,))
         self.conn.execute("DELETE FROM personal_loans WHERE account_id=?", (account_id,))
@@ -1493,35 +1493,35 @@ class DataStore:
         payment_account_id: int | None = None,
         notes: str = "",
     ) -> LoanPayment:
-        """Registra una mensualidad mediante transferencia y gastos."""
+        """Record an installment through a transfer and expense splits."""
         loan = self.loan(account_id)
         if loan is None:
-            raise ValueError("El crédito no tiene contrato.")
+            raise ValueError("This loan has no contract.")
         installment = self.loan_installment(account_id, installment_id)
         if installment is None:
-            raise ValueError("La mensualidad no existe.")
+            raise ValueError("The installment does not exist.")
         if installment.status == "paid":
-            raise ValueError("Esta mensualidad ya está pagada.")
+            raise ValueError("This installment is already paid.")
         amount = round(float(amount), 2)
         interest = round(max(0.0, float(interest)), 2)
         vat = round(max(0.0, float(vat)), 2)
         late_fee = round(max(0.0, float(late_fee)), 2)
         if amount <= 0:
-            raise ValueError("El monto del pago debe ser mayor que cero.")
+            raise ValueError("The payment amount must be greater than zero.")
         principal = round(amount - interest - vat - late_fee, 2)
         balance_before = max(
             0.0, -self.balances()[account_id].today
         )
         if balance_before <= 0.005:
-            raise ValueError("El crédito ya está liquidado.")
+            raise ValueError("The loan is already paid off.")
         if principal > balance_before + 0.01:
             raise ValueError(
-                "El pago excede el capital pendiente. Usa el pago anticipado."
+                "The payment exceeds the outstanding principal. Use Early payment."
             )
         source = payment_account_id or loan.payment_account_id
         if source == account_id:
             raise ValueError(
-                "La cuenta de pago debe ser distinta de la cuenta del crédito."
+                "The payment account must be different from the loan account."
             )
         txn_date = (payment_date or date.today()).isoformat()
         group = uuid.uuid4().hex
@@ -1532,7 +1532,7 @@ class DataStore:
                 payee=loan.institution,
                 category_id=None,
                 amount=amount,
-                memo=f"Pago de crédito · {loan.institution}",
+                memo=f"Loan payment · {loan.institution}",
                 cleared=True,
                 payment="Bank transfer",
             ),
@@ -1553,7 +1553,7 @@ class DataStore:
                     loan.institution,
                     None,
                     -cost,
-                    f"Intereses y comisiones · {loan.institution}",
+                    f"Interest and fees · {loan.institution}",
                     1,
                     0,
                     0,
@@ -1575,7 +1575,7 @@ class DataStore:
                             "Interest", "expense"
                         ),
                         amount=-interest,
-                        memo="Interés",
+                        memo="Interest",
                     )
                 )
             if vat > 0.005:
@@ -1583,7 +1583,7 @@ class DataStore:
                     SplitDraft(
                         category_id=self.ensure_category("VAT", "expense"),
                         amount=-vat,
-                        memo="IVA",
+                        memo="VAT",
                     )
                 )
             if late_fee > 0.005:
@@ -1593,7 +1593,7 @@ class DataStore:
                             "Late fees", "expense"
                         ),
                         amount=-late_fee,
-                        memo="Moratorio",
+                        memo="Late fee",
                     )
                 )
             self._insert_splits(expense_id, splits)
@@ -1655,16 +1655,16 @@ class DataStore:
         payment_account_id: int | None = None,
         notes: str = "",
     ) -> LoanPayment:
-        """Abono a capital con comisión de prepago y recálculo del saldo."""
+        """Principal payment with prepayment commission and balance recalculation."""
         loan = self.loan(account_id)
         if loan is None:
-            raise ValueError("El crédito no tiene contrato.")
+            raise ValueError("This loan has no contract.")
         balance_before = max(0.0, -self.balances()[account_id].today)
         if balance_before <= 0.005:
-            raise ValueError("El crédito ya está liquidado.")
+            raise ValueError("The loan is already paid off.")
         amount = round(min(float(amount), balance_before), 2)
         if amount <= 0:
-            raise ValueError("El abono debe ser mayor que cero.")
+            raise ValueError("The principal payment must be greater than zero.")
         total_payoff = amount >= balance_before - 0.01
         pct = (
             loan.prepay_total_pct
@@ -1676,7 +1676,7 @@ class DataStore:
         source = payment_account_id or loan.payment_account_id
         if source == account_id:
             raise ValueError(
-                "La cuenta de pago debe ser distinta de la cuenta del crédito."
+                "The payment account must be different from the loan account."
             )
         txn_date = (payment_date or date.today()).isoformat()
         group = uuid.uuid4().hex
@@ -1687,7 +1687,7 @@ class DataStore:
                 payee=loan.institution,
                 category_id=None,
                 amount=amount,
-                memo=f"Abono a capital · {loan.institution}",
+                memo=f"Principal payment · {loan.institution}",
                 cleared=True,
                 payment="Bank transfer",
             ),
@@ -1708,7 +1708,7 @@ class DataStore:
                     loan.institution,
                     None,
                     -commission_total,
-                    f"Comisión por pago anticipado · {loan.institution}",
+                    f"Prepayment commission · {loan.institution}",
                     1,
                     0,
                     0,
@@ -1730,7 +1730,7 @@ class DataStore:
                             "Prepayment fees", "expense"
                         ),
                         amount=-commission,
-                        memo="Comisión por prepago",
+                        memo="Prepayment commission",
                     )
                 )
             if commission_vat > 0.005:
@@ -1738,7 +1738,7 @@ class DataStore:
                     SplitDraft(
                         category_id=self.ensure_category("VAT", "expense"),
                         amount=-commission_vat,
-                        memo="IVA comisión",
+                        memo="Commission VAT",
                     )
                 )
             self._insert_splits(expense_id, splits)
@@ -1776,15 +1776,15 @@ class DataStore:
     def post_loan_commission(
         self, account_id: int, payment_date: date | None = None
     ) -> float:
-        """Registra la comisión de apertura como gasto, si se cobra aparte."""
+        """Record the opening commission as an expense when charged separately."""
         loan = self.loan(account_id)
         if loan is None:
-            raise ValueError("El crédito no existe.")
+            raise ValueError("The loan does not exist.")
         if loan.commission_posted:
-            raise ValueError("La comisión de apertura ya está registrada.")
+            raise ValueError("The opening commission is already posted.")
         if loan.commission_timing == "financed":
             raise ValueError(
-                "La comisión está financiada; forma parte del crédito."
+                "The commission is financed; it is part of the loan."
             )
         commission = opening_commission(
             loan.principal,
@@ -1795,7 +1795,7 @@ class DataStore:
             loan.commission_base,
         )
         if commission.total <= 0.005:
-            raise ValueError("El contrato no tiene comisión de apertura.")
+            raise ValueError("The contract has no opening commission.")
         txn_date = (payment_date or date.today()).isoformat()
         cursor = self.conn.execute(
             "INSERT INTO transactions("
@@ -1809,7 +1809,7 @@ class DataStore:
                 loan.institution,
                 None,
                 -commission.total,
-                f"Comisión de apertura · {loan.institution}",
+                f"Opening commission · {loan.institution}",
                 1,
                 0,
                 0,
@@ -1831,7 +1831,7 @@ class DataStore:
                         "Loan fees", "expense"
                     ),
                     amount=-commission.fee,
-                    memo="Comisión de apertura",
+                    memo="Opening commission",
                 )
             )
         if commission.vat > 0.005:
@@ -1839,7 +1839,7 @@ class DataStore:
                 SplitDraft(
                     category_id=self.ensure_category("VAT", "expense"),
                     amount=-commission.vat,
-                    memo="IVA comisión",
+                    memo="Commission VAT",
                 )
             )
         self._insert_splits(expense_id, splits)
@@ -1860,7 +1860,7 @@ class DataStore:
         *,
         include_overdue: bool = True,
     ) -> list[LoanAlert]:
-        """Avisos de vencimiento y atraso, con moratorio estimado."""
+        """Due-date and overdue alerts with an estimated late fee."""
         today = date.today()
         wanted = {int(day) for day in alert_days}
         alerts: list[LoanAlert] = []
@@ -1891,9 +1891,9 @@ class DataStore:
                 )
                 kind = "overdue"
                 message = (
-                    f"Vencida hace {abs(days_until)} día(s)"
+                    f"Overdue by {abs(days_until)} day(s)"
                     + (
-                        f" · moratorio estimado $ {total_fee:,.2f}"
+                        f" · estimated late fee $ {total_fee:,.2f}"
                         if total_fee
                         else ""
                     )
@@ -1902,11 +1902,11 @@ class DataStore:
                 if 0 not in wanted:
                     continue
                 kind = "due"
-                message = "Vence hoy"
+                message = "Due today"
                 total_fee = 0.0
             elif days_until in wanted:
                 kind = "upcoming"
-                message = f"Vence en {days_until} día(s)"
+                message = f"Due in {days_until} day(s)"
                 total_fee = 0.0
             else:
                 continue

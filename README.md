@@ -434,113 +434,112 @@ can be hidden from **View → Budgets Panel**.
   A budget on a category also counts its subcategories' spending, and
   subcategories can carry their own budget.
 
-## Créditos personales
+## Personal loans
 
-![Lista de créditos](screenshots/prestamos.png)
+![Loan list](screenshots/prestamos.png)
 
-**Manage → Créditos…** abre el módulo. Un crédito es una cuenta de tipo
-**Loan** más un contrato. Al crear el crédito desde el módulo, la cuenta se
-crea automáticamente con el capital como saldo negativo.
+**Manage → Loans…** opens the module. A loan is an account of type **Loan**
+plus a contract. Creating the loan from the module creates the account
+automatically with the principal as a negative balance.
 
-### Alta del contrato
+### Create the contract
 
-**Manage → Créditos… → Nuevo crédito…** captura:
+**Manage → Loans… → New loan…** captures:
 
-- institución, fecha del primer pago
-- monto del crédito (capital), monto total a pagar y plazo en mensualidades
-- pago mensual (por defecto `total a pagar ÷ plazo`, editable)
-- tasa anual ordinaria, tipo de tasa (fija/variable), si la tasa ya incluye IVA
-- CAT (dato capturado, no calculado)
-- tasa moratoria anual y días de gracia
-- comisión de apertura, base, si lleva IVA y momento de cobro
-- comisiones por pago anticipado parcial y total
-- IVA configurable (16% por defecto), cuenta de pago y notas
+- institution, first payment date
+- loan amount (principal), total to pay and term in payments
+- monthly payment (defaults to `total to pay ÷ term`, editable)
+- annual rate, rate type (fixed/variable), whether the rate includes VAT
+- CAT (captured from the contract, not calculated)
+- late annual rate and grace days
+- opening commission, base, whether it includes VAT and when it is charged
+- partial and full early-payment commissions
+- configurable VAT (16% default), payment account and notes
 
-La comisión de apertura se calcula como
-`base × porcentaje × (1 + IVA)` cuando lleva IVA. En el ejemplo:
-`37,000 × 1% × 1.16 = 429.20`.
+The opening commission is calculated as `base × percentage × (1 + VAT)` when
+VAT applies. Example: `37,000 × 1% × 1.16 = 429.20`.
 
-### Tabla de amortización
+### Amortization schedule
 
-![Detalle del crédito](screenshots/prestamos-detalle.png)
+![Loan detail](screenshots/prestamos-detalle.png)
 
-**Abrir…** muestra el contrato, el saldo, la tabla estimada por mensualidad
-(saldo inicial, interés, IVA, capital, pago y saldo final) y el estado de cada
-mensualidad. El interés es `saldo insoluto × tasa anual ÷ 12`; el IVA se
-calcula solo sobre intereses y comisiones, nunca sobre el capital. La última
-mensualidad absorbe el saldo restante.
+**Open…** shows the contract, balance, the estimated schedule for each
+installment (opening balance, interest, VAT, principal, payment and ending
+balance) and the status of every installment. Interest is
+`outstanding balance × annual rate ÷ 12`; VAT applies only to interest and
+commissions, never to principal. The last installment absorbs the remaining
+balance.
 
-El módulo muestra siempre:
+The module always shows:
 
-> **Cálculo estimado; el contrato prevalece.**
+> **Estimated calculation; the contract prevails.**
 
-La estimación puede diferir del contrato. En el ejemplo del Excel, el costo
-estimado es `3,345.01` contra `3,213.92` del contrato; la diferencia se muestra
-en el formulario. Por eso el pago, el interés y el IVA se pueden corregir al
-registrar cada mensualidad.
+The estimate can differ from the contract. In the Excel example, the estimated
+cost is `3,345.01` against the contract's `3,213.92`; the form shows the
+difference. That is why the payment, interest and VAT can be corrected when
+each installment is recorded.
 
-### Pagos
+### Payments
 
-![Registrar pago](screenshots/prestamos-pago.png)
+![Register payment](screenshots/prestamos-pago.png)
 
-El botón **Registrar pago** crea el movimiento real:
+**Register payment** creates the real movement:
 
-- una **transferencia** por el total pagado desde la cuenta de pago hacia la
-  cuenta del crédito
-- un **gasto con divisiones** en la cuenta del crédito por interés, IVA y
-  moratorio
+- a **transfer** for the total paid from the payment account to the loan
+  account
+- a **split expense** in the loan account for interest, VAT and late fee
 
-El neto reduce el capital del crédito. La cuenta de pago muestra una sola
-salida por el total, lo que facilita conciliarla con el banco. Los intereses,
-el IVA y el moratorio aparecen en reportes y presupuestos como gastos.
+The net reduces the loan principal. The payment account shows a single
+outflow for the total, which makes it easy to reconcile with the bank.
+Interest, VAT and late fees still appear in reports and budgets.
 
-En el diálogo de pago puedes cambiar la fecha real, la cuenta, el monto, el
-interés, el IVA y el moratorio. El capital aplicado y el saldo resultante se
-recalculan antes de guardar.
+In the payment dialog you can change the actual date, account, amount,
+interest, VAT and late fee. The applied principal and resulting balance are
+recalculated before saving.
 
-### Moratorio
+### Late fees
 
-Después de los días de gracia:
+After the grace days:
 
-`monto vencido × tasa moratoria anual × días de atraso ÷ 360`, más IVA.
+`overdue amount × late annual rate × days late ÷ 360`, plus VAT.
 
-Ejemplo: `6,702.32 × 46% × 10 ÷ 360 = 85.64`; con IVA de 16% el moratorio
-estimado es `99.34`. El diálogo de pago lo propone y permite corregirlo.
+Example: `6,702.32 × 46% × 10 ÷ 360 = 85.64`; with 16% VAT the estimated
+late fee is `99.34`. The payment dialog proposes it and lets you correct it.
 
-### Pagos anticipados
+### Early payments
 
-**Pago anticipado…** aplica un abono directo a capital. La app usa la comisión
-parcial o total del contrato, agrega IVA sobre la comisión, registra la
-transferencia y recalcula las mensualidades restantes. Si el abono liquida el
-crédito, se aplica la comisión total y se eliminan las mensualidades
-pendientes.
+**Early payment…** applies a direct principal payment. The app uses the
+contract's partial or full commission, adds VAT on the commission, records the
+transfer and recalculates the remaining installments. If the payment pays off
+the loan, the full commission applies and the pending installments are
+removed.
 
-### Avisos
+### Alerts
 
-Por defecto se muestran avisos:
+By default the app shows alerts:
 
-- 7 días antes del vencimiento
-- 3 días antes
-- el día del vencimiento
-- de atraso, con el moratorio estimado
+- 7 days before the due date
+- 3 days before
+- on the due date
+- for overdue installments, with the estimated late fee
 
-La lista de avisos aparece al abrir **Créditos…**, y al iniciar la app se
-muestra un aviso si hay alguno pendiente. **Configurar avisos…** permite
-cambiar los días y activar o desactivar los avisos de atraso.
+The alert list appears when **Loans…** is opened, and a toast is shown at
+startup when there are pending alerts. **Configure alerts…** changes the days
+and enables or disables overdue alerts.
 
-### Correcciones y limitaciones
+### Corrections and limitations
 
-- Después de registrar pagos, el capital original, el plazo y la fecha del
-  primer pago quedan bloqueados; la tasa, el pago mensual, el total y las notas
-  se pueden editar.
-- La tasa variable se guarda, pero la tabla se calcula como tasa fija hasta
-  que actualices la tasa del contrato.
-- La comisión de apertura se incluye en el costo estimado. Si el contrato la
-  cobra aparte o la descuenta del monto, usa **Registrar comisión apertura**
-  en el detalle para registrarla como gasto; si es financiada, inclúyela en el
-  capital o en el total del contrato.
-- No se importan tablas oficiales del banco ni se calcula el CAT; el CAT se
-  captura tal como aparece en el contrato.
+- After payments are recorded, the original principal, term and first payment
+  date are locked; the rate, monthly payment, total and notes can still be
+  edited.
+- A variable rate is stored, but the schedule is calculated as fixed until you
+  update the contract rate.
+- The opening commission is included in the estimated cost. If the contract
+  charges it separately or deducts it from the amount, use **Post opening
+  commission** in the detail to record it as an expense; if it is financed,
+  include it in the principal or the total to pay.
+- Official bank amortization tables are not imported and CAT is not calculated;
+  CAT is captured exactly as it appears in the contract.
 
 ## What the welcome page includes
 
@@ -568,7 +567,7 @@ The demo figures are aligned to the reference: last 30 days **$167,248.99**, rec
 - **Mercado Pago import** — accepts either text-based credit-card PDF statements or the raw Mercado Pago CSV export. PDFs preserve installment labels, skip the opening balance and keep purchases positive and payments negative. The CSV export writes an amount row plus a separate fee row when `FEE_AMOUNT` is nonzero, labels payouts **Retiro**, joins `SOURCE_ID - SALE_DETAIL - POI_ID - EXTERNAL_REFERENCE` in the memo (fee rows add **Comisión**), tags **Antillas** / **Six Contoy**, sets payment to **MercadoPago**, and reports a settlement-total mismatch in the import note.
 - **Reports window** — HomeBank-style Display panel, Category/Payee/Account and monthly grouping, Expense/Income types, date presets and custom ranges, search and account filters, and table, pie, bar and Sankey views. Transfers are excluded from the income/expense totals. Category pie slices, legend rows and bars open that category's transaction list using the report's date range, account and search; **(no category)** opens the uncategorized list; non-category charts select the matching table row. Listed transactions can be edited in place and the report refreshes after saving. Hovering a category row highlights the matching dashboard donut slice, and hovering the dashboard donut highlights the report row (both windows can stay open); inside the pie view, hovering a slice highlights its legend row and vice versa.
 - **Budgets window** — monthly per-category expense budgets with progress bars, remaining/over amounts, month navigation, a configurable day-of-month period start and six-month trend charts that zoom into a larger dialog; the dashboard embeds a compact version beside the scheduled strip.
-- **Créditos personales** — Loan account type, contract capture (capital, total a pagar, plazo, tasas, CAT, comisión de apertura, moratorio y comisiones de prepago), tabla de amortización estimada, pagos por transferencia, pagos anticipados y avisos configurables.
+- **Personal loans** — Loan account type, contract capture (principal, total to pay, term, rates, CAT, opening commission, late fees and early-payment commissions), estimated amortization schedule, transfer payments, early payments and configurable alerts.
 - **Payee manager** — registered payees with posted/scheduled counts, unique names, optional notes, safe rename propagation and reassignment-before-delete for linked transactions.
 - **Automatic assignment rules** — a rules manager with multiple conditions combined with ANY/ALL (memo/payee search, case-sensitive and regex matching, optional amount filters with AND/OR) and one shared Assignments set (payee, category, payment, tags and notes, each with overwrite-or-fill-empty behavior); rules run on newly added and imported transactions.
 - **Subcategories** — a category manager with separate Expense/Income tabs, a parent/child tree, per-category transaction counts, expand/collapse and name/count/**manual** sorting, drag-and-drop to reparent or reorder categories, a **Color…** action for the selected category's tag color, add/edit/delete, per-category transaction lists with search, click-to-sort columns, inline transaction editing, subcategory roll-up and an **Include voided** toggle (voided rows are hidden by default), two-level `Parent : Child` categories everywhere (editor, ledger, CSV import/export), and roll-ups in the donut, report charts and budgets.

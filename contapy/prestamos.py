@@ -1,7 +1,7 @@
-"""Cálculos del contrato de crédito y de la tabla de amortización.
+"""Loan contract and amortization calculations.
 
-Los importes se redondean a centavos. El contrato siempre prevalece sobre la
-estimación: la tabla es una referencia editable, no una tabla oficial.
+Amounts are rounded to cents. The contract always prevails over the estimate:
+the schedule is an editable reference, not the official table.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ class InstallmentPlan:
 
 
 def add_months(value: date, months: int) -> date:
-    """Suma meses conservando el día, ajustado al último del mes destino."""
+    """Add whole months, clamping the day to the target month."""
     index = value.year * 12 + value.month - 1 + months
     year, month0 = divmod(index, 12)
     month = month0 + 1
@@ -43,7 +43,7 @@ def add_months(value: date, months: int) -> date:
 
 
 def monthly_payment(total_to_pay: float, term_months: int) -> float:
-    """Pago mensual del contrato: total a pagar ÷ plazo."""
+    """Contract monthly payment: total to pay ÷ term."""
     if total_to_pay <= 0 or term_months <= 0:
         return 0.0
     return round(float(total_to_pay) / int(term_months), 2)
@@ -57,7 +57,7 @@ def opening_commission(
     vat_rate: float,
     base: str = "principal",
 ) -> Commission:
-    """Comisión de apertura, con IVA opcional sobre la comisión."""
+    """Opening commission, with optional VAT on the fee."""
     amount = (
         float(total_to_pay)
         if base == "total"
@@ -83,22 +83,22 @@ def build_schedule(
     payment: float,
     first_payment: date,
 ) -> list[InstallmentPlan]:
-    """Genera la tabla estimada con el pago mensual del contrato.
+    """Build the estimated schedule using the contract monthly payment.
 
-    El interés es saldo insoluto × tasa anual ÷ 12. El IVA se calcula sobre el
-    interés, salvo que la tasa ya lo incluya. La última mensualidad absorbe el
-    saldo restante para cerrar en cero.
+    Interest is outstanding balance × annual rate ÷ 12. VAT is calculated on
+    the interest unless the rate already includes it. The last installment
+    absorbs the remaining balance so it closes at zero.
     """
     principal = round(float(principal), 2)
     term_months = int(term_months)
     if principal <= 0:
-        raise ValueError("El monto del crédito debe ser mayor que cero.")
+        raise ValueError("The loan amount must be greater than zero.")
     if term_months <= 0:
-        raise ValueError("El plazo debe tener al menos una mensualidad.")
+        raise ValueError("The term must have at least one payment.")
     if payment <= 0:
         payment = monthly_payment(total_to_pay, term_months)
     if payment <= 0:
-        raise ValueError("El pago mensual debe ser mayor que cero.")
+        raise ValueError("The monthly payment must be greater than zero.")
 
     rate = max(0.0, float(annual_rate)) / 100.0 / MONTHS_PER_YEAR
     vat_rate = max(0.0, float(vat_rate))
@@ -112,14 +112,14 @@ def build_schedule(
         principal_part = round(scheduled - interest - vat, 2)
         if principal_part <= 0:
             raise ValueError(
-                "El pago mensual no cubre los intereses y el IVA del primer "
-                "mes. Ajusta el pago, la tasa o el plazo."
+                "The monthly payment does not cover the first month's interest "
+                "and VAT. Adjust the payment, rate or term."
             )
         if principal_part >= balance - 0.005:
             principal_part = balance
             scheduled = round(principal_part + interest + vat, 2)
         elif number == term_months:
-            # Última mensualidad: absorbe el saldo restante.
+            # Last installment: absorb the remaining balance.
             principal_part = balance
             scheduled = round(principal_part + interest + vat, 2)
 
@@ -139,7 +139,7 @@ def build_schedule(
             break
 
     if not rows:
-        raise ValueError("No se pudo generar la tabla de amortización.")
+        raise ValueError("Could not build the amortization schedule.")
     return rows
 
 
@@ -151,7 +151,7 @@ def late_fee(
     vat_rate: float,
     rate_includes_vat: bool = False,
 ) -> tuple[float, float, float]:
-    """Interés moratorio, IVA y total; solo después de los días de gracia."""
+    """Late interest, VAT and total; only after the grace days."""
     days = max(0, int(days_late) - max(0, int(grace_days)))
     if days <= 0 or overdue_amount <= 0 or annual_rate <= 0:
         return 0.0, 0.0, 0.0
@@ -174,7 +174,7 @@ def late_fee(
 def estimated_cost(
     rows: list[InstallmentPlan], commission_total: float = 0.0
 ) -> float:
-    """Intereses + IVA + comisión de apertura de la estimación."""
+    """Estimated interest + VAT + opening commission."""
     return round(
         sum(row.interest + row.vat for row in rows)
         + float(commission_total),

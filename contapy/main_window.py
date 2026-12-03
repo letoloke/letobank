@@ -234,7 +234,7 @@ class MainWindow(QMainWindow):
         self.act_payees = self._action("Payees…", self.show_payees)
         self.act_templates = self._action("Templates…", self.show_templates)
         self.act_rules = self._action("Rules…", self.show_rules)
-        self.act_loans = self._action("Créditos…", self.show_loans)
+        self.act_loans = self._action("Loans…", self.show_loans)
         manage_menu = bar.addMenu("Manage")
         manage_menu.addAction(self.act_new_account)
         manage_menu.addAction(self.act_edit_account)
@@ -845,7 +845,7 @@ class MainWindow(QMainWindow):
         )
         if alerts:
             self.show_toast(
-                f"{len(alerts)} aviso(s) de créditos · Manage → Créditos…"
+                f"{len(alerts)} loan alert(s) · Manage → Loans…"
             )
 
     def edit_selected_account(self) -> None:
