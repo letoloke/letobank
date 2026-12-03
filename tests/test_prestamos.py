@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from contapy.db import KIND_LABELS, DataStore
+from contapy.models import TransactionDraft
 from contapy.prestamos import (
     build_schedule,
     late_fee,
@@ -144,6 +145,153 @@ class LoanStoreTests(unittest.TestCase):
         ).fetchall()
         amounts = sorted(round(float(row["amount"]), 2) for row in rows)
         self.assertEqual(amounts, [-709.17, -113.47])
+
+    def test_on_time_transfer_matches_the_installment(self) -> None:
+        first = self.store.loan_installments(self.account_id)[0]
+        group = self.store.add_transfer(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=self.bank,
+                payee="Loan payment",
+                category_id=None,
+                amount=first.payment,
+                memo="Monthly payment",
+            ),
+            self.account_id,
+        )
+
+        loan = self.store.loan(self.account_id)
+        assert loan is not None
+        self.assertEqual(loan.paid_count, 1)
+        self.assertEqual(loan.remaining_count, 5)
+        self.assertAlmostEqual(loan.balance, 31_120.32, places=2)
+        payments = self.store.loan_payments(self.account_id)
+        self.assertEqual(len(payments), 1)
+        self.assertEqual(payments[0].transfer_id, group)
+        self.assertEqual(payments[0].amount, 6_702.32)
+        self.assertEqual(payments[0].interest, 709.17)
+        self.assertEqual(payments[0].vat, 113.47)
+        self.assertEqual(payments[0].principal, 5_879.68)
+
+        legs = self.store.transfer_legs(group)
+        loan_leg = next(
+            leg for leg in legs if leg.account_id == self.account_id
+        )
+        self.assertTrue(loan_leg.cleared)
+        self.assertTrue(loan_leg.reconciled)
+        updated = self.store.loan_installment(self.account_id, first.id)
+        assert updated is not None
+        self.assertTrue(updated.paid)
+
+    def test_transfer_higher_than_payment_applies_extra_to_principal(self) -> None:
+        first = self.store.loan_installments(self.account_id)[0]
+        self.store.add_transfer(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=self.bank,
+                payee="Loan payment",
+                category_id=None,
+                amount=first.payment + 500,
+            ),
+            self.account_id,
+        )
+        loan = self.store.loan(self.account_id)
+        assert loan is not None
+        self.assertEqual(loan.paid_count, 1)
+        payments = self.store.loan_payments(self.account_id)
+        self.assertEqual(len(payments), 1)
+        self.assertEqual(payments[0].principal, 6_379.68)
+        self.assertAlmostEqual(loan.balance, 30_620.32, places=2)
+
+    def test_transfer_on_the_due_date_matches(self) -> None:
+        today = date.today().isoformat()
+        account_id = self.store.add_loan(
+            "Due today loan",
+            1_000,
+            1_000,
+            1,
+            today,
+            self.bank,
+            annual_rate=0,
+            payment=1_000,
+        )
+        self.store.add_transfer(
+            TransactionDraft(
+                date=today,
+                account_id=self.bank,
+                payee="Loan payment",
+                category_id=None,
+                amount=1_000,
+            ),
+            account_id,
+        )
+        loan = self.store.loan(account_id)
+        assert loan is not None
+        self.assertEqual(loan.paid_count, 1)
+
+    def test_transfer_after_due_does_not_match(self) -> None:
+        due = (date.today() - timedelta(days=10)).isoformat()
+        account_id = self.store.add_loan(
+            "Past due loan",
+            1_000,
+            1_000,
+            1,
+            due,
+            self.bank,
+            annual_rate=0,
+            payment=1_000,
+        )
+        self.store.add_transfer(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=self.bank,
+                payee="Late payment",
+                category_id=None,
+                amount=1_000,
+            ),
+            account_id,
+        )
+        loan = self.store.loan(account_id)
+        assert loan is not None
+        self.assertEqual(loan.paid_count, 0)
+        self.assertEqual(self.store.loan_payments(account_id), [])
+
+    def test_transfer_below_the_payment_does_not_match(self) -> None:
+        first = self.store.loan_installments(self.account_id)[0]
+        self.store.add_transfer(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=self.bank,
+                payee="Partial payment",
+                category_id=None,
+                amount=first.payment - 1,
+            ),
+            self.account_id,
+        )
+        loan = self.store.loan(self.account_id)
+        assert loan is not None
+        self.assertEqual(loan.paid_count, 0)
+        self.assertEqual(self.store.loan_payments(self.account_id), [])
+
+    def test_loan_account_transactions_are_automatically_reconciled(self) -> None:
+        transaction_id = self.store.add_transaction(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=self.account_id,
+                payee="Loan adjustment",
+                category_id=None,
+                amount=-100,
+                cleared=False,
+                reconciled=False,
+            )
+        )
+        row = self.store.conn.execute(
+            "SELECT cleared, reconciled FROM transactions WHERE id=?",
+            (transaction_id,),
+        ).fetchone()
+        assert row is not None
+        self.assertEqual(row["cleared"], 1)
+        self.assertEqual(row["reconciled"], 1)
 
     def test_manual_payment_correction_recalculates_remaining(self) -> None:
         first = self.store.loan_installments(self.account_id)[0]

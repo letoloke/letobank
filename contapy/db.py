@@ -391,6 +391,23 @@ WHEN TRIM(NEW.payee) <> ''
 BEGIN
     INSERT OR IGNORE INTO payees(name) VALUES (TRIM(NEW.payee));
 END;
+
+-- Transactions that land in a Loan account are automatically reconciled.
+CREATE TRIGGER IF NOT EXISTS reconcile_loan_transaction_insert
+AFTER INSERT ON transactions
+WHEN (SELECT kind FROM accounts WHERE id = NEW.account_id) = 'Loan'
+  AND (NEW.reconciled = 0 OR NEW.cleared = 0)
+BEGIN
+    UPDATE transactions SET cleared = 1, reconciled = 1 WHERE id = NEW.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS reconcile_loan_transaction_account
+AFTER UPDATE OF account_id ON transactions
+WHEN (SELECT kind FROM accounts WHERE id = NEW.account_id) = 'Loan'
+  AND (NEW.reconciled = 0 OR NEW.cleared = 0)
+BEGIN
+    UPDATE transactions SET cleared = 1, reconciled = 1 WHERE id = NEW.id;
+END;
 """
 
 KIND_LABELS = ["Bank", "Cash", "Credit card", "Loan", "Savings"]
@@ -588,6 +605,7 @@ class DataStore:
             self.conn.executescript(SCHEMA)
             self._migrate()
             self._refresh_transfer_tags()
+            self._reconcile_loan_transactions()
             self.conn.commit()
             if seed:
                 from .seed import seed_if_empty
@@ -674,6 +692,13 @@ class DataStore:
                 "ALTER TABLE personal_loans ADD COLUMN commission_posted INTEGER NOT NULL "
                 "DEFAULT 0"
             )
+
+    def _reconcile_loan_transactions(self) -> None:
+        """Every posted transaction in a Loan account is reconciled."""
+        self.conn.execute(
+            "UPDATE transactions SET cleared=1, reconciled=1 "
+            "WHERE account_id IN (SELECT id FROM accounts WHERE kind='Loan')"
+        )
 
     def _refresh_transfer_tags(
         self, transaction_ids: list[int] | None = None
@@ -952,6 +977,8 @@ class DataStore:
             self.conn.execute(
                 "DELETE FROM personal_loans WHERE account_id=?", (account_id,)
             )
+        else:
+            self._reconcile_loan_transactions()
         self.conn.commit()
 
     def delete_account(self, account_id: int) -> None:
@@ -1479,6 +1506,142 @@ class DataStore:
             date.fromisoformat(next_due),
         )
         self._insert_installments(account_id, rows, start_number=start_number)
+
+    def _match_loan_transfer(
+        self,
+        group: str,
+        draft: TransactionDraft,
+        to_account_id: int,
+    ) -> int | None:
+        """Apply a transfer into a loan as the matching monthly installment.
+
+        A transfer counts when its amount covers the scheduled installment and
+        its date is on or before that installment's due date. The transfer
+        itself remains the cash movement; the scheduled interest and VAT are
+        recorded as a split expense so only the principal reduces the debt.
+        """
+        loan = self.loan(to_account_id)
+        if loan is None:
+            return None
+        if draft.date > date.today().isoformat():
+            # A future-dated transfer is a plan, not a payment yet.
+            return None
+        amount = round(abs(float(draft.amount)), 2)
+        if amount <= 0:
+            return None
+        pending = [
+            item
+            for item in self.loan_installments(to_account_id)
+            if not item.paid
+        ]
+        if not pending:
+            return None
+        matched = pending[0]
+        if draft.date > matched.due_date:
+            return None
+        if amount + 0.005 < matched.payment:
+            return None
+
+        interest = round(matched.interest, 2)
+        vat = round(matched.vat, 2)
+        cost = round(interest + vat, 2)
+        principal = round(amount - cost, 2)
+        if principal <= 0:
+            return None
+        balance_before = max(0.0, loan.balance + amount)
+
+        if cost > 0.005:
+            cursor = self.conn.execute(
+                "INSERT INTO transactions("
+                "account_id, date, payee, category_id, amount, memo, cleared, "
+                "reconciled, remind, flagged, voided, payment, number, tags, "
+                "transfer_id, uuid"
+                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    to_account_id,
+                    draft.date,
+                    loan.institution,
+                    None,
+                    -cost,
+                    f"Loan interest and VAT · {loan.institution}",
+                    1,
+                    1,
+                    0,
+                    0,
+                    0,
+                    "Bank transfer",
+                    "",
+                    "loan",
+                    None,
+                    uuid.uuid4().hex,
+                ),
+            )
+            expense_id = int(cursor.lastrowid)
+            splits: list[SplitDraft] = []
+            if interest > 0.005:
+                splits.append(
+                    SplitDraft(
+                        category_id=self.ensure_category(
+                            "Interest", "expense"
+                        ),
+                        amount=-interest,
+                        memo="Interest",
+                    )
+                )
+            if vat > 0.005:
+                splits.append(
+                    SplitDraft(
+                        category_id=self.ensure_category("VAT", "expense"),
+                        amount=-vat,
+                        memo="VAT",
+                    )
+                )
+            self._insert_splits(expense_id, splits)
+
+        now = datetime.now().isoformat(timespec="seconds")
+        cursor = self.conn.execute(
+            """
+            INSERT INTO personal_loan_payments(
+                account_id, installment_id, date, amount, interest, vat,
+                late_fee, principal, commission, transfer_id, notes, created_at
+            ) VALUES (?,?,?,?,?,?,0,?,0,?,?,?)
+            """,
+            (
+                to_account_id,
+                matched.id,
+                draft.date,
+                amount,
+                interest,
+                vat,
+                principal,
+                group,
+                "Matched transfer",
+                now,
+            ),
+        )
+        payment_id = int(cursor.lastrowid)
+        self.conn.execute(
+            """
+            UPDATE personal_loan_installments SET
+                status='paid', paid_date=?, paid_amount=?, paid_interest=?,
+                paid_vat=?, paid_late_fee=0, paid_principal=?, payment_id=?
+            WHERE id=?
+            """,
+            (
+                draft.date,
+                amount,
+                interest,
+                vat,
+                principal,
+                payment_id,
+                matched.id,
+            ),
+        )
+        balance_after = max(0.0, balance_before - principal)
+        self._rebuild_pending_installments(
+            to_account_id, self.loan(to_account_id) or loan, balance_after
+        )
+        return payment_id
 
     def post_loan_payment(
         self,
@@ -2884,6 +3047,7 @@ class DataStore:
     def add_transfer(self, draft: TransactionDraft, to_account_id: int) -> str:
         group = uuid.uuid4().hex
         self._insert_transfer(draft, to_account_id, group)
+        self._match_loan_transfer(group, draft, to_account_id)
         self.conn.commit()
         return group
 
