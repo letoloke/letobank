@@ -2310,7 +2310,10 @@ class PreferencesDialog(QDialog):
 
     def _fit_to_screen(self) -> None:
         """Use as much vertical screen space as the dialog can safely take."""
-        screen = self.screen() or QGuiApplication.primaryScreen()
+        parent = self.parentWidget()
+        screen = parent.screen() if parent is not None else self.screen()
+        if screen is None:
+            screen = QGuiApplication.primaryScreen()
         if screen is None:
             return
         available = screen.availableGeometry()
