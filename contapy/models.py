@@ -111,6 +111,8 @@ class Loan:
     institution: str
     first_payment_date: str
     principal: float
+    financed_principal: float
+    contract_mode: str
     total_to_pay: float
     term_months: int
     annual_rate: float

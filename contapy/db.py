@@ -55,6 +55,7 @@ from .prestamos import (
     monthly_payment,
     opening_commission,
 )
+from .loan_contract import LoanContract
 from .omarchy import theme_category_color
 from .paths import data_dir, is_windows
 
@@ -124,6 +125,8 @@ CREATE TABLE IF NOT EXISTS personal_loans (
     institution              TEXT NOT NULL DEFAULT '',
     first_payment_date       TEXT NOT NULL DEFAULT '',
     principal                REAL NOT NULL DEFAULT 0,
+    financed_principal       REAL NOT NULL DEFAULT 0,
+    contract_mode            TEXT NOT NULL DEFAULT 'estimate',
     total_to_pay             REAL NOT NULL DEFAULT 0,
     term_months              INTEGER NOT NULL DEFAULT 0,
     annual_rate              REAL NOT NULL DEFAULT 0,
@@ -692,6 +695,16 @@ class DataStore:
                 "ALTER TABLE personal_loans ADD COLUMN commission_posted INTEGER NOT NULL "
                 "DEFAULT 0"
             )
+        if "financed_principal" not in loan_columns:
+            self.conn.execute(
+                "ALTER TABLE personal_loans ADD COLUMN financed_principal REAL "
+                "NOT NULL DEFAULT 0"
+            )
+        if "contract_mode" not in loan_columns:
+            self.conn.execute(
+                "ALTER TABLE personal_loans ADD COLUMN contract_mode TEXT "
+                "NOT NULL DEFAULT 'estimate'"
+            )
 
     def _reconcile_loan_transactions(self) -> None:
         """Every posted transaction in a Loan account is reconciled."""
@@ -1055,6 +1068,8 @@ class DataStore:
             institution=str(row["institution"] or row["account_name"]),
             first_payment_date=str(row["first_payment_date"]),
             principal=float(row["principal"]),
+            financed_principal=float(row["financed_principal"] or row["principal"]),
+            contract_mode=str(row["contract_mode"] or "estimate"),
             total_to_pay=float(row["total_to_pay"]),
             term_months=int(row["term_months"]),
             annual_rate=float(row["annual_rate"]),
@@ -1242,6 +1257,7 @@ class DataStore:
             """
             INSERT INTO personal_loans(
                 account_id, institution, first_payment_date, principal,
+                financed_principal, contract_mode,
                 total_to_pay, term_months, annual_rate, rate_type,
                 rate_includes_vat, cat, late_rate, grace_days,
                 opening_commission_pct, commission_base,
@@ -1250,13 +1266,15 @@ class DataStore:
                 payment_account_id, interest_category_id, vat_category_id,
                 late_fee_category_id, prepay_fee_category_id, payment,
                 notes, created_at, updated_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 account_id,
                 name,
                 first_payment_date,
                 principal,
+                principal,
+                "estimate",
                 total_to_pay,
                 term_months,
                 float(annual_rate),
@@ -1287,6 +1305,341 @@ class DataStore:
         self.conn.commit()
         return account_id
 
+    def add_loan_from_table(
+        self,
+        contract: LoanContract,
+        name: str,
+        payment_account_id: int,
+    ) -> int:
+        """Create a loan using the official amortization table from a PDF."""
+        name = name.strip()
+        if not name:
+            raise ValueError("Institution name is required.")
+        if not contract.installments:
+            raise ValueError("The contract has no amortization table.")
+        existing = {account.name.casefold() for account in self.accounts()}
+        if name.casefold() in existing:
+            raise ValueError(f"An account named “{name}” already exists.")
+        payment_account = self.account(int(payment_account_id))
+        if payment_account is None or payment_account.kind == "Loan":
+            raise ValueError("Choose a valid payment account.")
+
+        account_id = self.add_account(
+            name, "Loan", -contract.financed_principal
+        )
+        interest_id = self.ensure_category("Interest", "expense")
+        vat_id = self.ensure_category("VAT", "expense")
+        late_id = self.ensure_category("Late fees", "expense")
+        prepay_id = self.ensure_category("Prepayment fees", "expense")
+        now = datetime.now().isoformat(timespec="seconds")
+        notes = f"Mercado Pago loan {contract.loan_number}".strip()
+        self.conn.execute(
+            """
+            INSERT INTO personal_loans(
+                account_id, institution, first_payment_date, principal,
+                financed_principal, contract_mode, total_to_pay,
+                term_months, annual_rate, rate_type, rate_includes_vat,
+                cat, late_rate, grace_days, opening_commission_pct,
+                commission_base, commission_includes_vat, commission_timing,
+                prepay_partial_pct, prepay_total_pct, vat_rate,
+                payment_account_id, interest_category_id, vat_category_id,
+                late_fee_category_id, prepay_fee_category_id, payment,
+                notes, created_at, updated_at
+            ) VALUES (
+                :account_id, :institution, :first_payment, :principal,
+                :financed_principal, 'official', :total_to_pay,
+                :term_months, :annual_rate, 'fixed', 0,
+                :cat, :late_rate, 0, :commission_pct,
+                'principal', 1, :commission_timing,
+                :prepay_partial, :prepay_total, :vat_rate,
+                :payment_account_id, :interest_id, :vat_id,
+                :late_id, :prepay_id, :payment,
+                :notes, :created_at, :updated_at
+            )
+            """,
+            {
+                "account_id": account_id,
+                "institution": name,
+                "first_payment": contract.first_payment_date.isoformat(),
+                "principal": contract.principal,
+                "financed_principal": contract.financed_principal,
+                "total_to_pay": contract.total_to_pay,
+                "term_months": contract.term_months,
+                "annual_rate": contract.annual_rate,
+                "cat": contract.cat,
+                "late_rate": contract.late_rate,
+                "commission_pct": contract.opening_commission_pct,
+                "commission_timing": (
+                    "financed"
+                    if contract.commission_financed
+                    else "separate"
+                ),
+                "prepay_partial": contract.prepay_partial_pct,
+                "prepay_total": contract.prepay_total_pct,
+                "vat_rate": contract.vat_rate,
+                "payment_account_id": int(payment_account_id),
+                "interest_id": interest_id,
+                "vat_id": vat_id,
+                "late_id": late_id,
+                "prepay_id": prepay_id,
+                "payment": contract.payment,
+                "notes": notes,
+                "created_at": now,
+                "updated_at": now,
+            },
+        )
+        balance = round(contract.financed_principal, 2)
+        for installment in contract.installments:
+            balance = round(balance - installment.capital, 2)
+            self.conn.execute(
+                """
+                INSERT INTO personal_loan_installments(
+                    account_id, number, due_date, payment, interest, vat,
+                    principal, balance, status
+                ) VALUES (?,?,?,?,?,?,?,?, 'pending')
+                """,
+                (
+                    account_id,
+                    installment.number,
+                    installment.due_date.isoformat(),
+                    installment.payment,
+                    installment.interest,
+                    installment.vat,
+                    installment.capital,
+                    balance,
+                ),
+            )
+        self.conn.commit()
+        return account_id
+
+    def apply_contract_table(
+        self, account_id: int, contract: LoanContract
+    ) -> None:
+        """Replace an estimated loan with an official contract table."""
+        loan = self.loan(account_id)
+        if loan is None:
+            raise ValueError("The loan does not exist.")
+        if loan.contract_mode == "official":
+            raise ValueError(
+                "This loan already uses an official contract table."
+            )
+        if not contract.installments:
+            raise ValueError("The contract has no amortization table.")
+        installments = self.loan_installments(account_id)
+        paid = [item for item in installments if item.status == "paid"]
+        paid_by_number = {item.number: item for item in paid}
+        numbers = {row.number for row in contract.installments}
+        if any(number not in numbers for number in paid_by_number):
+            raise ValueError(
+                "The paid installments do not match the contract table."
+            )
+        payments = {item.id: item for item in self.loan_payments(account_id)}
+        ledger: dict[int, int] = {}
+        for item in paid:
+            if item.payment_id is None:
+                continue
+            payment = payments.get(item.payment_id)
+            if payment is None:
+                continue
+            old_cost = round(payment.interest + payment.vat, 2)
+            if old_cost <= 0.005:
+                continue
+            matches = self._rows(
+                """
+                SELECT id FROM transactions
+                WHERE account_id=? AND date=? AND tags='loan' AND voided=0
+                  AND amount < 0 AND lower(memo) LIKE '%interest%'
+                  AND ABS(amount + ?) < 0.02
+                ORDER BY id
+                """,
+                (account_id, payment.date, old_cost),
+            )
+            if len(matches) != 1:
+                raise ValueError(
+                    "Could not match the interest transaction for the payment "
+                    f"on {payment.date}. Correct the loan manually."
+                )
+            ledger[item.payment_id] = int(matches[0]["id"])
+
+        now = datetime.now().isoformat(timespec="seconds")
+        self.conn.execute(
+            """
+            UPDATE personal_loans SET
+                first_payment_date=?, principal=?, financed_principal=?,
+                contract_mode='official', total_to_pay=?, term_months=?,
+                annual_rate=?, rate_type='fixed', rate_includes_vat=0,
+                cat=?, late_rate=?, grace_days=?, opening_commission_pct=?,
+                commission_base='principal', commission_includes_vat=1,
+                commission_timing=?, prepay_partial_pct=?, prepay_total_pct=?,
+                vat_rate=?, payment=?, notes=?, updated_at=?
+            WHERE account_id=?
+            """,
+            (
+                contract.first_payment_date.isoformat(),
+                contract.principal,
+                contract.financed_principal,
+                contract.total_to_pay,
+                contract.term_months,
+                contract.annual_rate,
+                contract.cat,
+                contract.late_rate,
+                0,
+                contract.opening_commission_pct,
+                (
+                    "financed"
+                    if contract.commission_financed
+                    else "separate"
+                ),
+                contract.prepay_partial_pct,
+                contract.prepay_total_pct,
+                contract.vat_rate,
+                contract.payment,
+                f"Mercado Pago loan {contract.loan_number}".strip(),
+                now,
+                account_id,
+            ),
+        )
+        self.conn.execute(
+            "UPDATE accounts SET opening=? WHERE id=?",
+            (-contract.financed_principal, account_id),
+        )
+        self.conn.execute(
+            "DELETE FROM personal_loan_installments WHERE account_id=?",
+            (account_id,),
+        )
+        balance = round(contract.financed_principal, 2)
+        for row in contract.installments:
+            balance = round(balance - row.capital, 2)
+            old = paid_by_number.get(row.number)
+            if old is None:
+                self.conn.execute(
+                    """
+                    INSERT INTO personal_loan_installments(
+                        account_id, number, due_date, payment, interest, vat,
+                        principal, balance, status
+                    ) VALUES (?,?,?,?,?,?,?,?, 'pending')
+                    """,
+                    (
+                        account_id,
+                        row.number,
+                        row.due_date.isoformat(),
+                        row.payment,
+                        row.interest,
+                        row.vat,
+                        row.capital,
+                        balance,
+                    ),
+                )
+                continue
+            payment = (
+                payments.get(old.payment_id)
+                if old.payment_id is not None
+                else None
+            )
+            paid_principal = row.capital
+            if payment is not None:
+                paid_principal = round(
+                    payment.amount
+                    - row.interest
+                    - row.vat
+                    - payment.late_fee,
+                    2,
+                )
+                self.conn.execute(
+                    """
+                    UPDATE personal_loan_payments SET
+                        interest=?, vat=?, principal=?
+                    WHERE id=?
+                    """,
+                    (
+                        row.interest,
+                        row.vat,
+                        paid_principal,
+                        payment.id,
+                    ),
+                )
+            cursor = self.conn.execute(
+                """
+                INSERT INTO personal_loan_installments(
+                    account_id, number, due_date, payment, interest, vat,
+                    principal, balance, status, paid_date, paid_amount,
+                    paid_interest, paid_vat, paid_late_fee, paid_principal,
+                    payment_id
+                ) VALUES (?,?,?,?,?,?,?,?, 'paid', ?,?,?,?,?,?,?)
+                """,
+                (
+                    account_id,
+                    row.number,
+                    row.due_date.isoformat(),
+                    row.payment,
+                    row.interest,
+                    row.vat,
+                    row.capital,
+                    balance,
+                    old.paid_date,
+                    old.paid_amount,
+                    row.interest,
+                    row.vat,
+                    old.paid_late_fee,
+                    paid_principal,
+                    old.payment_id,
+                ),
+            )
+            if old.payment_id is not None:
+                self.conn.execute(
+                    "UPDATE personal_loan_payments SET installment_id=? "
+                    "WHERE id=?",
+                    (int(cursor.lastrowid), old.payment_id),
+                )
+                expense_id = ledger.get(old.payment_id)
+                if expense_id is not None:
+                    self._update_loan_expense(
+                        expense_id,
+                        row.interest,
+                        row.vat,
+                        old.paid_late_fee,
+                    )
+        self.conn.commit()
+
+    def _update_loan_expense(
+        self,
+        expense_id: int,
+        interest: float,
+        vat: float,
+        late_fee: float,
+    ) -> None:
+        cost = round(interest + vat + late_fee, 2)
+        self.conn.execute(
+            "UPDATE transactions SET amount=? WHERE id=?",
+            (-cost, expense_id),
+        )
+        splits: list[SplitDraft] = []
+        if interest > 0.005:
+            splits.append(
+                SplitDraft(
+                    category_id=self.ensure_category("Interest", "expense"),
+                    amount=-round(interest, 2),
+                    memo="Interest",
+                )
+            )
+        if vat > 0.005:
+            splits.append(
+                SplitDraft(
+                    category_id=self.ensure_category("VAT", "expense"),
+                    amount=-round(vat, 2),
+                    memo="VAT",
+                )
+            )
+        if late_fee > 0.005:
+            splits.append(
+                SplitDraft(
+                    category_id=self.ensure_category("Late fees", "expense"),
+                    amount=-round(late_fee, 2),
+                    memo="Late fee",
+                )
+            )
+        self._insert_splits(expense_id, splits)
+
     def update_loan(
         self,
         account_id: int,
@@ -1316,6 +1669,11 @@ class DataStore:
         loan = self.loan(account_id)
         if loan is None:
             raise ValueError("The loan does not exist.")
+        if loan.contract_mode == "official":
+            raise ValueError(
+                "This loan uses an official contract table and cannot be "
+                "recalculated."
+            )
         principal = round(float(principal), 2)
         total_to_pay = round(float(total_to_pay), 2)
         term_months = int(term_months)
@@ -1375,7 +1733,8 @@ class DataStore:
             """
             UPDATE personal_loans SET
                 institution=?, first_payment_date=?, principal=?,
-                total_to_pay=?, term_months=?, annual_rate=?, rate_type=?,
+                financed_principal=?, total_to_pay=?, term_months=?,
+                annual_rate=?, rate_type=?,
                 rate_includes_vat=?, cat=?, late_rate=?, grace_days=?,
                 opening_commission_pct=?, commission_base=?,
                 commission_includes_vat=?, commission_timing=?,
@@ -1386,6 +1745,7 @@ class DataStore:
             (
                 institution.strip(),
                 first_payment_date,
+                principal,
                 principal,
                 total_to_pay,
                 term_months,
@@ -1638,9 +1998,10 @@ class DataStore:
             ),
         )
         balance_after = max(0.0, balance_before - principal)
-        self._rebuild_pending_installments(
-            to_account_id, self.loan(to_account_id) or loan, balance_after
-        )
+        if loan.contract_mode != "official":
+            self._rebuild_pending_installments(
+                to_account_id, self.loan(to_account_id) or loan, balance_after
+            )
         return payment_id
 
     def post_loan_payment(
@@ -1803,9 +2164,10 @@ class DataStore:
             ),
         )
         balance_after = max(0.0, balance_before - principal)
-        self._rebuild_pending_installments(
-            account_id, self.loan(account_id) or loan, balance_after
-        )
+        if loan.contract_mode != "official":
+            self._rebuild_pending_installments(
+                account_id, self.loan(account_id) or loan, balance_after
+            )
         self.conn.commit()
         return self.loan_payments(account_id)[-1]
 
@@ -1927,9 +2289,10 @@ class DataStore:
         )
         payment_id = int(cursor.lastrowid)
         balance_after = max(0.0, balance_before - amount)
-        self._rebuild_pending_installments(
-            account_id, self.loan(account_id) or loan, balance_after
-        )
+        if loan.contract_mode != "official":
+            self._rebuild_pending_installments(
+                account_id, self.loan(account_id) or loan, balance_after
+            )
         self.conn.commit()
         payment = next(
             item for item in self.loan_payments(account_id) if item.id == payment_id

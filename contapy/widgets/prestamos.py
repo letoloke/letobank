@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -41,6 +42,7 @@ from ..config import (
 )
 from ..dates import format_date
 from ..db import DataStore
+from ..loan_contract import LoanContract, read_contract_pdf
 from ..models import Loan, LoanInstallment, LoanPayment
 from ..money import money
 from ..prestamos import (
@@ -54,6 +56,7 @@ from ..prestamos import (
 from ..theme import C, font
 
 DISCLAIMER = "Estimated calculation; the contract prevails."
+OFFICIAL_DISCLAIMER = "Official contract table; the contract prevails."
 
 
 def _qdate(value: str | date) -> QDate:
@@ -923,13 +926,27 @@ class LoanDetailDialog(QDialog):
             f"{'—' if self.loan.cat is None else f'{self.loan.cat:.2f}%'} · "
             f"balance {money(self.loan.balance)}"
         )
+        mode = (
+            "Official contract table"
+            if self.loan.contract_mode == "official"
+            else "Estimated schedule"
+        )
+        disclaimer = (
+            OFFICIAL_DISCLAIMER
+            if self.loan.contract_mode == "official"
+            else DISCLAIMER
+        )
+        cost_label = (
+            "cost"
+            if self.loan.contract_mode == "official"
+            else "estimated cost"
+        )
         self.summary.setText(
-            f"Opening commission {money(commission.total)} "
-            f"({self._commission_state()}) · "
-            f"contract cost {money(contract_cost)} · "
-            f"estimated cost {money(estimate)} · "
+            f"{mode} · opening commission {money(commission.total)} "
+            f"({self._commission_state()}) · contract cost "
+            f"{money(contract_cost)} · {cost_label} {money(estimate)} · "
             f"{self.loan.remaining_count} installment(s) remaining. "
-            + DISCLAIMER
+            + disclaimer
         )
         self.summary.setStyleSheet(f"color:{C.MUTED};")
 
@@ -981,8 +998,22 @@ class LoanDetailDialog(QDialog):
             self.payments_table.setItem(row, 6, _money_item(item.commission))
             self.payments_table.setItem(row, 7, QTableWidgetItem(item.notes))
 
-        self.pay_button.setEnabled(self.loan.balance > 0 and self.loan.remaining_count > 0)
-        self.early_button.setEnabled(self.loan.balance > 0)
+        official = self.loan.contract_mode == "official"
+        self.pay_button.setEnabled(
+            self.loan.balance > 0 and self.loan.remaining_count > 0
+        )
+        self.early_button.setEnabled(self.loan.balance > 0 and not official)
+        self.early_button.setToolTip(
+            "This loan uses an official contract table."
+            if official
+            else ""
+        )
+        self.edit_button.setEnabled(not official)
+        self.edit_button.setToolTip(
+            "This loan uses an official contract table."
+            if official
+            else ""
+        )
         state = self._commission_state()
         self.commission_button.setEnabled(state == "pending")
         self.commission_button.setText(
@@ -1154,6 +1185,142 @@ class LoanAlertsDialog(QDialog):
         super().accept()
 
 
+class LoanContractImportDialog(QDialog):
+    """Confirm and create a loan from an official contract table."""
+
+    def __init__(
+        self,
+        store: DataStore,
+        contract: LoanContract,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.store = store
+        self.contract = contract
+        self.created_account_id: int | None = None
+        self.setWindowTitle("Import contract table")
+        self.setModal(True)
+        self.setMinimumSize(760, 620)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 16)
+        root.setSpacing(9)
+        heading = QLabel("Import official contract table")
+        heading.setFont(font(18, 600))
+        root.addWidget(heading)
+        subtitle = QLabel(
+            "This loan will use the exact amortization table from the "
+            "contract. Payments, interest and VAT will not be recalculated."
+        )
+        subtitle.setWordWrap(True)
+        subtitle.setFont(font(12, 400))
+        subtitle.setStyleSheet(f"color:{C.MUTED};")
+        root.addWidget(subtitle)
+
+        form = QFormLayout()
+        form.setVerticalSpacing(8)
+        form.setHorizontalSpacing(14)
+        self.name_edit = QLineEdit()
+        default_name = "Mercado Pago"
+        if contract.loan_number:
+            default_name += f" {contract.loan_number[-4:]}"
+        self.name_edit.setText(default_name)
+        form.addRow("Account name", self.name_edit)
+        self.account_combo = QComboBox()
+        for account in store.accounts():
+            if account.kind == "Loan":
+                continue
+            self.account_combo.addItem(account.name, account.id)
+        form.addRow("Payment account", self.account_combo)
+        root.addLayout(form)
+
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setFont(font(12, 500))
+        self.summary.setStyleSheet(f"color:{C.MUTED};")
+        root.addWidget(self.summary)
+
+        self.table = QTableWidget(len(contract.installments), 6)
+        self.table.setHorizontalHeaderLabels(
+            ["#", "Due", "Capital", "Interest", "VAT", "Payment"]
+        )
+        self.table.verticalHeader().setVisible(False)
+        self.table.setShowGrid(False)
+        self.table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setDefaultSectionSize(27)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        header.resizeSection(0, 46)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        header.resizeSection(1, 110)
+        for column in (2, 3, 4, 5):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
+        for row, installment in enumerate(contract.installments):
+            self.table.setItem(
+                row, 0, QTableWidgetItem(str(installment.number))
+            )
+            self.table.setItem(
+                row,
+                1,
+                QTableWidgetItem(format_date(installment.due_date.isoformat())),
+            )
+            self.table.setItem(row, 2, _money_item(installment.capital))
+            self.table.setItem(row, 3, _money_item(installment.interest))
+            self.table.setItem(row, 4, _money_item(installment.vat))
+            self.table.setItem(row, 5, _money_item(installment.payment))
+        root.addWidget(self.table, 1)
+
+        self.summary.setText(
+            f"Principal {money(contract.principal)} · financed capital "
+            f"{money(contract.financed_principal)} · total "
+            f"{money(contract.total_to_pay)} · {contract.term_months} fixed "
+            f"payment(s) of {money(contract.payment)} · rate "
+            f"{contract.annual_rate:.2f}% · CAT "
+            f"{'—' if contract.cat is None else f'{contract.cat:.2f}%'} · "
+            f"VAT {contract.vat_rate * 100:.2f}% · opening commission "
+            f"{money(contract.commission_total)} financed."
+        )
+
+        buttons = QDialogButtonBox()
+        cancel = buttons.addButton(
+            "Cancel", QDialogButtonBox.ButtonRole.RejectRole
+        )
+        cancel.setAutoDefault(False)
+        cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        create = buttons.addButton(
+            "Create loan", QDialogButtonBox.ButtonRole.AcceptRole
+        )
+        create.setProperty("role", "primary")
+        create.setCursor(Qt.CursorShape.PointingHandCursor)
+        buttons.rejected.connect(self.reject)
+        buttons.accepted.connect(self.accept)
+        root.addWidget(buttons)
+
+    def accept(self) -> None:
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Import contract", "Enter an account name.")
+            return
+        if self.account_combo.currentData() is None:
+            QMessageBox.warning(
+                self, "Import contract", "Choose the payment account."
+            )
+            return
+        try:
+            self.created_account_id = self.store.add_loan_from_table(
+                self.contract,
+                name,
+                int(self.account_combo.currentData()),
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Import contract", str(exc))
+            return
+        super().accept()
+
+
 class LoansDialog(QDialog):
     """Loan list, alerts and main actions."""
 
@@ -1179,7 +1346,8 @@ class LoansDialog(QDialog):
         root.addWidget(heading)
         subtitle = QLabel(
             "Contracts, amortization schedules, transfer payments and "
-            "due-date alerts. " + DISCLAIMER
+            "due-date alerts. Estimated calculations; imported contract "
+            "tables are used as-is."
         )
         subtitle.setWordWrap(True)
         subtitle.setFont(font(12, 400))
@@ -1233,6 +1401,11 @@ class LoansDialog(QDialog):
         self.new_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.new_button.clicked.connect(self._new)
         buttons.addWidget(self.new_button)
+        self.import_button = QPushButton("Import contract PDF…")
+        self.import_button.setAutoDefault(False)
+        self.import_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.import_button.clicked.connect(self._import_contract)
+        buttons.addWidget(self.import_button)
         self.open_button = QPushButton("Open…")
         self.open_button.setAutoDefault(False)
         self.open_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1378,8 +1551,14 @@ class LoansDialog(QDialog):
         has_account = account_id is not None
         self.open_button.setEnabled(has_account)
         self.open_button.setText("Open…" if loan is not None else "Set up…")
-        self.edit_button.setEnabled(has_account)
+        official = loan is not None and loan.contract_mode == "official"
+        self.edit_button.setEnabled(has_account and not official)
         self.edit_button.setText("Edit…" if loan is not None else "Set up…")
+        self.edit_button.setToolTip(
+            "This loan uses an official contract table."
+            if official
+            else ""
+        )
         self.pay_button.setEnabled(
             loan is not None and loan.balance > 0 and loan.remaining_count > 0
         )
@@ -1399,6 +1578,27 @@ class LoansDialog(QDialog):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.changed = True
             self._reload()
+
+    def _import_contract(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import Mercado Pago loan contract",
+            "",
+            "PDF files (*.pdf);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            contract = read_contract_pdf(path)
+        except Exception as exc:
+            QMessageBox.warning(self, "Import contract", str(exc))
+            return
+        dialog = LoanContractImportDialog(self.store, contract, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.changed = True
+            self._reload()
+            if dialog.created_account_id is not None:
+                self._select(dialog.created_account_id)
 
     def _new(self) -> None:
         dialog = LoanContractDialog(self.store, parent=self)
