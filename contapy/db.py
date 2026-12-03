@@ -32,6 +32,10 @@ from .models import (
     Balance,
     BudgetStatus,
     Category,
+    Loan,
+    LoanAlert,
+    LoanInstallment,
+    LoanPayment,
     MonthFlow,
     Payee,
     ReportRow,
@@ -43,6 +47,13 @@ from .models import (
     Template,
     TransactionDraft,
     TransactionRow,
+)
+from .prestamos import (
+    add_months,
+    build_schedule,
+    late_fee,
+    monthly_payment,
+    opening_commission,
 )
 from .omarchy import theme_category_color
 from .paths import data_dir, is_windows
@@ -107,6 +118,84 @@ CREATE TABLE IF NOT EXISTS budgets (
     amount      REAL NOT NULL DEFAULT 0,
     updated_at  TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS personal_loans (
+    account_id               INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    institution              TEXT NOT NULL DEFAULT '',
+    first_payment_date       TEXT NOT NULL DEFAULT '',
+    principal                REAL NOT NULL DEFAULT 0,
+    total_to_pay             REAL NOT NULL DEFAULT 0,
+    term_months              INTEGER NOT NULL DEFAULT 0,
+    annual_rate              REAL NOT NULL DEFAULT 0,
+    rate_type                TEXT NOT NULL DEFAULT 'fixed',
+    rate_includes_vat        INTEGER NOT NULL DEFAULT 0,
+    cat                      REAL,
+    late_rate                REAL NOT NULL DEFAULT 0,
+    grace_days               INTEGER NOT NULL DEFAULT 0,
+    opening_commission_pct   REAL NOT NULL DEFAULT 0,
+    commission_base          TEXT NOT NULL DEFAULT 'principal',
+    commission_includes_vat  INTEGER NOT NULL DEFAULT 1,
+    commission_timing        TEXT NOT NULL DEFAULT 'separate',
+    commission_posted        INTEGER NOT NULL DEFAULT 0,
+    prepay_partial_pct       REAL NOT NULL DEFAULT 0,
+    prepay_total_pct         REAL NOT NULL DEFAULT 0,
+    vat_rate                 REAL NOT NULL DEFAULT 0.16,
+    payment_account_id       INTEGER NOT NULL REFERENCES accounts(id),
+    interest_category_id     INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    vat_category_id          INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    late_fee_category_id     INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    prepay_fee_category_id   INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    payment                  REAL NOT NULL DEFAULT 0,
+    notes                    TEXT NOT NULL DEFAULT '',
+    created_at               TEXT NOT NULL DEFAULT '',
+    updated_at               TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_loans_payment_account
+    ON personal_loans(payment_account_id);
+
+CREATE TABLE IF NOT EXISTS personal_loan_payments (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id     INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    installment_id INTEGER,
+    date           TEXT NOT NULL,
+    amount         REAL NOT NULL DEFAULT 0,
+    interest       REAL NOT NULL DEFAULT 0,
+    vat            REAL NOT NULL DEFAULT 0,
+    late_fee       REAL NOT NULL DEFAULT 0,
+    principal      REAL NOT NULL DEFAULT 0,
+    commission     REAL NOT NULL DEFAULT 0,
+    transfer_id    TEXT NOT NULL DEFAULT '',
+    notes          TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_loan_payments_account
+    ON personal_loan_payments(account_id, date);
+
+CREATE TABLE IF NOT EXISTS personal_loan_installments (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id     INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    number         INTEGER NOT NULL,
+    due_date       TEXT NOT NULL,
+    payment        REAL NOT NULL DEFAULT 0,
+    interest       REAL NOT NULL DEFAULT 0,
+    vat            REAL NOT NULL DEFAULT 0,
+    principal      REAL NOT NULL DEFAULT 0,
+    balance        REAL NOT NULL DEFAULT 0,
+    status         TEXT NOT NULL DEFAULT 'pending',
+    paid_date      TEXT NOT NULL DEFAULT '',
+    paid_amount    REAL NOT NULL DEFAULT 0,
+    paid_interest  REAL NOT NULL DEFAULT 0,
+    paid_vat       REAL NOT NULL DEFAULT 0,
+    paid_late_fee  REAL NOT NULL DEFAULT 0,
+    paid_principal REAL NOT NULL DEFAULT 0,
+    payment_id     INTEGER REFERENCES personal_loan_payments(id) ON DELETE SET NULL,
+    UNIQUE(account_id, number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_loan_installments_account
+    ON personal_loan_installments(account_id, due_date);
 
 CREATE TABLE IF NOT EXISTS payees (
     id    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -304,7 +393,7 @@ BEGIN
 END;
 """
 
-KIND_LABELS = ["Bank", "Cash", "Credit card", "Savings"]
+KIND_LABELS = ["Bank", "Cash", "Credit card", "Loan", "Savings"]
 
 TRANSFER_TAG = "transfer"
 
@@ -577,6 +666,14 @@ class DataStore:
                 "ALTER TABLE rules ADD COLUMN condition_mode TEXT NOT NULL "
                 "DEFAULT 'any'"
             )
+        loan_columns = {
+            row[1] for row in self.conn.execute("PRAGMA table_info(personal_loans)")
+        }
+        if "commission_posted" not in loan_columns:
+            self.conn.execute(
+                "ALTER TABLE personal_loans ADD COLUMN commission_posted INTEGER NOT NULL "
+                "DEFAULT 0"
+            )
 
     def _refresh_transfer_tags(
         self, transaction_ids: list[int] | None = None
@@ -843,9 +940,41 @@ class DataStore:
             "UPDATE accounts SET name=?, kind=?, opening=? WHERE id=?",
             (name.strip(), kind, float(opening), account_id),
         )
+        if kind != "Loan":
+            self.conn.execute(
+                "DELETE FROM personal_loan_installments WHERE account_id=?",
+                (account_id,),
+            )
+            self.conn.execute(
+                "DELETE FROM personal_loan_payments WHERE account_id=?",
+                (account_id,),
+            )
+            self.conn.execute(
+                "DELETE FROM personal_loans WHERE account_id=?", (account_id,)
+            )
         self.conn.commit()
 
     def delete_account(self, account_id: int) -> None:
+        loan_ids = [
+            int(row["account_id"])
+            for row in self.conn.execute(
+                "SELECT account_id FROM personal_loans "
+                "WHERE account_id=? OR payment_account_id=?",
+                (account_id, account_id),
+            )
+        ]
+        for loan_id in loan_ids:
+            self.conn.execute(
+                "DELETE FROM personal_loan_installments WHERE account_id=?",
+                (loan_id,),
+            )
+            self.conn.execute(
+                "DELETE FROM personal_loan_payments WHERE account_id=?",
+                (loan_id,),
+            )
+            self.conn.execute(
+                "DELETE FROM personal_loans WHERE account_id=?", (loan_id,)
+            )
         self.conn.execute("DELETE FROM accounts WHERE id=?", (account_id,))
         self.conn.commit()
 
@@ -862,6 +991,938 @@ class DataStore:
         for order, item in enumerate(siblings):
             self.conn.execute("UPDATE accounts SET sort_order=? WHERE id=?", (order, item.id))
         self.conn.commit()
+
+    # ---------------------------------------------------------------- créditos
+    def loans(self) -> list[Loan]:
+        """Créditos configurados, con su saldo y estado de mensualidades."""
+        result: list[Loan] = []
+        for row in self._rows(
+            "SELECT account_id FROM personal_loans ORDER BY account_id"
+        ):
+            loan = self.loan(int(row["account_id"]))
+            if loan is not None:
+                result.append(loan)
+        return result
+
+    def loan(self, account_id: int) -> Loan | None:
+        row = self.conn.execute(
+            """
+            SELECT l.*, a.name AS account_name,
+                   p.name AS payment_account_name
+            FROM personal_loans l
+            JOIN accounts a ON a.id = l.account_id
+            JOIN accounts p ON p.id = l.payment_account_id
+            WHERE l.account_id=?
+            """,
+            (account_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        installments = self.loan_installments(account_id)
+        paid = [item for item in installments if item.status == "paid"]
+        pending = [item for item in installments if item.status != "paid"]
+        balance = self.balances().get(account_id)
+        return Loan(
+            account_id=int(row["account_id"]),
+            account_name=str(row["account_name"]),
+            institution=str(row["institution"] or row["account_name"]),
+            first_payment_date=str(row["first_payment_date"]),
+            principal=float(row["principal"]),
+            total_to_pay=float(row["total_to_pay"]),
+            term_months=int(row["term_months"]),
+            annual_rate=float(row["annual_rate"]),
+            rate_type=str(row["rate_type"] or "fixed"),
+            rate_includes_vat=bool(row["rate_includes_vat"]),
+            cat=float(row["cat"]) if row["cat"] is not None else None,
+            late_rate=float(row["late_rate"]),
+            grace_days=int(row["grace_days"]),
+            opening_commission_pct=float(row["opening_commission_pct"]),
+            commission_base=str(row["commission_base"] or "principal"),
+            commission_includes_vat=bool(row["commission_includes_vat"]),
+            commission_timing=str(row["commission_timing"] or "separate"),
+            commission_posted=bool(row["commission_posted"]),
+            prepay_partial_pct=float(row["prepay_partial_pct"]),
+            prepay_total_pct=float(row["prepay_total_pct"]),
+            vat_rate=float(row["vat_rate"]),
+            payment_account_id=int(row["payment_account_id"]),
+            payment_account_name=str(row["payment_account_name"]),
+            payment=float(row["payment"]),
+            notes=str(row["notes"] or ""),
+            balance=(
+                max(0.0, -balance.today) if balance is not None else 0.0
+            ),
+            paid_count=len(paid),
+            remaining_count=len(pending),
+            next_due=pending[0].due_date if pending else "",
+        )
+
+    def loan_installments(self, account_id: int) -> list[LoanInstallment]:
+        rows = self._rows(
+            "SELECT * FROM personal_loan_installments WHERE account_id=? "
+            "ORDER BY number, id",
+            (account_id,),
+        )
+        return [
+            LoanInstallment(
+                id=int(r["id"]),
+                account_id=int(r["account_id"]),
+                number=int(r["number"]),
+                due_date=str(r["due_date"]),
+                payment=float(r["payment"]),
+                interest=float(r["interest"]),
+                vat=float(r["vat"]),
+                principal=float(r["principal"]),
+                balance=float(r["balance"]),
+                status=str(r["status"]),
+                paid_date=str(r["paid_date"] or ""),
+                paid_amount=float(r["paid_amount"]),
+                paid_interest=float(r["paid_interest"]),
+                paid_vat=float(r["paid_vat"]),
+                paid_late_fee=float(r["paid_late_fee"]),
+                paid_principal=float(r["paid_principal"]),
+                payment_id=(
+                    int(r["payment_id"])
+                    if r["payment_id"] is not None
+                    else None
+                ),
+            )
+            for r in rows
+        ]
+
+    def loan_installment(
+        self, account_id: int, installment_id: int
+    ) -> LoanInstallment | None:
+        for item in self.loan_installments(account_id):
+            if item.id == installment_id:
+                return item
+        return None
+
+    def loan_payments(self, account_id: int) -> list[LoanPayment]:
+        rows = self._rows(
+            "SELECT * FROM personal_loan_payments WHERE account_id=? "
+            "ORDER BY date, id",
+            (account_id,),
+        )
+        return [
+            LoanPayment(
+                id=int(r["id"]),
+                account_id=int(r["account_id"]),
+                installment_id=(
+                    int(r["installment_id"])
+                    if r["installment_id"] is not None
+                    else None
+                ),
+                date=str(r["date"]),
+                amount=float(r["amount"]),
+                interest=float(r["interest"]),
+                vat=float(r["vat"]),
+                late_fee=float(r["late_fee"]),
+                principal=float(r["principal"]),
+                commission=float(r["commission"]),
+                transfer_id=str(r["transfer_id"] or ""),
+                notes=str(r["notes"] or ""),
+            )
+            for r in rows
+        ]
+
+    def add_loan(
+        self,
+        institution: str,
+        principal: float,
+        total_to_pay: float,
+        term_months: int,
+        first_payment_date: str,
+        payment_account_id: int,
+        *,
+        annual_rate: float = 0.0,
+        rate_type: str = "fixed",
+        rate_includes_vat: bool = False,
+        cat: float | None = None,
+        late_rate: float = 0.0,
+        grace_days: int = 0,
+        opening_commission_pct: float = 0.0,
+        commission_base: str = "principal",
+        commission_includes_vat: bool = True,
+        commission_timing: str = "separate",
+        prepay_partial_pct: float = 0.0,
+        prepay_total_pct: float = 0.0,
+        vat_rate: float = 0.16,
+        payment: float = 0.0,
+        notes: str = "",
+        account_id: int | None = None,
+    ) -> int:
+        """Crea la cuenta Loan, el contrato y sus mensualidades."""
+        name = institution.strip()
+        if not name:
+            raise ValueError("El nombre de la institución es obligatorio.")
+        principal = round(float(principal), 2)
+        total_to_pay = round(float(total_to_pay), 2)
+        term_months = int(term_months)
+        if principal <= 0:
+            raise ValueError("El monto del crédito debe ser mayor que cero.")
+        if total_to_pay <= 0:
+            raise ValueError("El monto total a pagar debe ser mayor que cero.")
+        if term_months <= 0:
+            raise ValueError("El plazo debe tener al menos una mensualidad.")
+        if payment_account_id is None:
+            raise ValueError("Elige una cuenta de pago válida.")
+        payment_account = self.account(int(payment_account_id))
+        if payment_account is None or payment_account.kind == "Loan":
+            raise ValueError("Elige una cuenta de pago válida.")
+        payment = (
+            round(float(payment), 2)
+            if payment > 0
+            else monthly_payment(total_to_pay, term_months)
+        )
+        rows = build_schedule(
+            principal,
+            annual_rate,
+            rate_includes_vat,
+            vat_rate,
+            total_to_pay,
+            term_months,
+            payment,
+            date.fromisoformat(first_payment_date),
+        )
+
+        existing = {account.name.casefold() for account in self.accounts()}
+        if account_id is None:
+            if name.casefold() in existing:
+                raise ValueError(f"Ya existe una cuenta llamada “{name}”.")
+            account_id = self.add_account(name, "Loan", -principal)
+        else:
+            account = self.account(account_id)
+            if account is None or account.kind != "Loan":
+                raise ValueError("La cuenta no es de tipo Loan.")
+            if self.loan(account_id) is not None:
+                raise ValueError("Esta cuenta ya tiene un contrato.")
+            has_transactions = self.conn.execute(
+                "SELECT 1 FROM transactions WHERE account_id=? LIMIT 1",
+                (account_id,),
+            ).fetchone()
+            if not has_transactions:
+                self.conn.execute(
+                    "UPDATE accounts SET opening=? WHERE id=?",
+                    (-principal, account_id),
+                )
+
+        interest_id = self.ensure_category("Interest", "expense")
+        vat_id = self.ensure_category("VAT", "expense")
+        late_id = self.ensure_category("Late fees", "expense")
+        prepay_id = self.ensure_category("Prepayment fees", "expense")
+        now = datetime.now().isoformat(timespec="seconds")
+        self.conn.execute(
+            """
+            INSERT INTO personal_loans(
+                account_id, institution, first_payment_date, principal,
+                total_to_pay, term_months, annual_rate, rate_type,
+                rate_includes_vat, cat, late_rate, grace_days,
+                opening_commission_pct, commission_base,
+                commission_includes_vat, commission_timing,
+                prepay_partial_pct, prepay_total_pct, vat_rate,
+                payment_account_id, interest_category_id, vat_category_id,
+                late_fee_category_id, prepay_fee_category_id, payment,
+                notes, created_at, updated_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                account_id,
+                name,
+                first_payment_date,
+                principal,
+                total_to_pay,
+                term_months,
+                float(annual_rate),
+                rate_type,
+                1 if rate_includes_vat else 0,
+                cat,
+                float(late_rate),
+                int(grace_days),
+                float(opening_commission_pct),
+                commission_base,
+                1 if commission_includes_vat else 0,
+                commission_timing,
+                float(prepay_partial_pct),
+                float(prepay_total_pct),
+                float(vat_rate),
+                payment_account_id,
+                interest_id,
+                vat_id,
+                late_id,
+                prepay_id,
+                payment,
+                notes.strip(),
+                now,
+                now,
+            ),
+        )
+        self._insert_installments(account_id, rows)
+        self.conn.commit()
+        return account_id
+
+    def update_loan(
+        self,
+        account_id: int,
+        institution: str,
+        principal: float,
+        total_to_pay: float,
+        term_months: int,
+        first_payment_date: str,
+        payment_account_id: int,
+        *,
+        annual_rate: float = 0.0,
+        rate_type: str = "fixed",
+        rate_includes_vat: bool = False,
+        cat: float | None = None,
+        late_rate: float = 0.0,
+        grace_days: int = 0,
+        opening_commission_pct: float = 0.0,
+        commission_base: str = "principal",
+        commission_includes_vat: bool = True,
+        commission_timing: str = "separate",
+        prepay_partial_pct: float = 0.0,
+        prepay_total_pct: float = 0.0,
+        vat_rate: float = 0.16,
+        payment: float = 0.0,
+        notes: str = "",
+    ) -> None:
+        loan = self.loan(account_id)
+        if loan is None:
+            raise ValueError("El crédito no existe.")
+        principal = round(float(principal), 2)
+        total_to_pay = round(float(total_to_pay), 2)
+        term_months = int(term_months)
+        payment = (
+            round(float(payment), 2)
+            if payment > 0
+            else monthly_payment(total_to_pay, term_months)
+        )
+        payments = self.loan_payments(account_id)
+        if payments:
+            # No cambiamos el capital original ni el abono inicial una vez
+            # registrados pagos; el usuario corrige el pago, no la historia.
+            principal = loan.principal
+            total_to_pay = max(total_to_pay, principal)
+        if payment_account_id is None:
+            raise ValueError("Elige una cuenta de pago válida.")
+        payment_account = self.account(int(payment_account_id))
+        if payment_account is None or payment_account.kind == "Loan":
+            raise ValueError("Elige una cuenta de pago válida.")
+
+        pending = []
+        balance = 0.0
+        next_due = date.fromisoformat(first_payment_date)
+        if payments:
+            pending = [
+                item
+                for item in self.loan_installments(account_id)
+                if item.status != "paid"
+            ]
+            if pending:
+                balance = max(0.0, -self.balances()[account_id].today)
+                next_due = date.fromisoformat(pending[0].due_date)
+                if balance > 0.005:
+                    build_schedule(
+                        balance,
+                        annual_rate,
+                        rate_includes_vat,
+                        vat_rate,
+                        total_to_pay,
+                        len(pending),
+                        payment,
+                        next_due,
+                    )
+        else:
+            rows = build_schedule(
+                principal,
+                annual_rate,
+                rate_includes_vat,
+                vat_rate,
+                total_to_pay,
+                term_months,
+                payment,
+                date.fromisoformat(first_payment_date),
+            )
+        now = datetime.now().isoformat(timespec="seconds")
+        self.conn.execute(
+            """
+            UPDATE personal_loans SET
+                institution=?, first_payment_date=?, principal=?,
+                total_to_pay=?, term_months=?, annual_rate=?, rate_type=?,
+                rate_includes_vat=?, cat=?, late_rate=?, grace_days=?,
+                opening_commission_pct=?, commission_base=?,
+                commission_includes_vat=?, commission_timing=?,
+                prepay_partial_pct=?, prepay_total_pct=?, vat_rate=?,
+                payment_account_id=?, payment=?, notes=?, updated_at=?
+            WHERE account_id=?
+            """,
+            (
+                institution.strip(),
+                first_payment_date,
+                principal,
+                total_to_pay,
+                term_months,
+                float(annual_rate),
+                rate_type,
+                1 if rate_includes_vat else 0,
+                cat,
+                float(late_rate),
+                int(grace_days),
+                float(opening_commission_pct),
+                commission_base,
+                1 if commission_includes_vat else 0,
+                commission_timing,
+                float(prepay_partial_pct),
+                float(prepay_total_pct),
+                float(vat_rate),
+                payment_account_id,
+                payment,
+                notes.strip(),
+                now,
+                account_id,
+            ),
+        )
+        if not payments:
+            self.conn.execute(
+                "UPDATE accounts SET opening=? WHERE id=?",
+                (-principal, account_id),
+            )
+            self.conn.execute(
+                "DELETE FROM personal_loan_installments WHERE account_id=?",
+                (account_id,),
+            )
+            self._insert_installments(account_id, rows)
+        else:
+            if pending:
+                start_number = pending[0].number
+                self.conn.execute(
+                    "DELETE FROM personal_loan_installments "
+                    "WHERE account_id=? AND status!='paid'",
+                    (account_id,),
+                )
+                if balance > 0.005:
+                    rebuilt = build_schedule(
+                        balance,
+                        annual_rate,
+                        rate_includes_vat,
+                        vat_rate,
+                        total_to_pay,
+                        len(pending),
+                        payment,
+                        next_due,
+                    )
+                    self._insert_installments(
+                        account_id, rebuilt, start_number=start_number
+                    )
+        self.conn.commit()
+
+    def delete_loan(self, account_id: int) -> None:
+        """Elimina el contrato y sus mensualidades; conserva la cuenta."""
+        self.conn.execute("DELETE FROM personal_loan_installments WHERE account_id=?", (account_id,))
+        self.conn.execute("DELETE FROM personal_loan_payments WHERE account_id=?", (account_id,))
+        self.conn.execute("DELETE FROM personal_loans WHERE account_id=?", (account_id,))
+        self.conn.commit()
+
+    def _insert_installments(
+        self, account_id: int, rows, start_number: int = 1
+    ) -> None:
+        for index, plan in enumerate(rows):
+            self.conn.execute(
+                """
+                INSERT INTO personal_loan_installments(
+                    account_id, number, due_date, payment, interest, vat,
+                    principal, balance, status
+                ) VALUES (?,?,?,?,?,?,?,?, 'pending')
+                """,
+                (
+                    account_id,
+                    start_number + index,
+                    plan.due_date.isoformat(),
+                    plan.payment,
+                    plan.interest,
+                    plan.vat,
+                    plan.principal,
+                    plan.balance,
+                ),
+            )
+
+    def _rebuild_pending_installments(
+        self,
+        account_id: int,
+        loan: Loan,
+        balance: float,
+    ) -> None:
+        pending = [
+            item
+            for item in self.loan_installments(account_id)
+            if item.status != "paid"
+        ]
+        if not pending:
+            return
+        next_due = pending[0].due_date
+        start_number = pending[0].number
+        self.conn.execute(
+            "DELETE FROM personal_loan_installments "
+            "WHERE account_id=? AND status!='paid'",
+            (account_id,),
+        )
+        if balance <= 0.005 or loan.remaining_count <= 0:
+            return
+        rows = build_schedule(
+            balance,
+            loan.annual_rate,
+            loan.rate_includes_vat,
+            loan.vat_rate,
+            loan.total_to_pay,
+            len(pending),
+            loan.payment,
+            date.fromisoformat(next_due),
+        )
+        self._insert_installments(account_id, rows, start_number=start_number)
+
+    def post_loan_payment(
+        self,
+        account_id: int,
+        installment_id: int,
+        amount: float,
+        interest: float,
+        vat: float,
+        late_fee: float,
+        *,
+        payment_date: date | None = None,
+        payment_account_id: int | None = None,
+        notes: str = "",
+    ) -> LoanPayment:
+        """Registra una mensualidad mediante transferencia y gastos."""
+        loan = self.loan(account_id)
+        if loan is None:
+            raise ValueError("El crédito no tiene contrato.")
+        installment = self.loan_installment(account_id, installment_id)
+        if installment is None:
+            raise ValueError("La mensualidad no existe.")
+        if installment.status == "paid":
+            raise ValueError("Esta mensualidad ya está pagada.")
+        amount = round(float(amount), 2)
+        interest = round(max(0.0, float(interest)), 2)
+        vat = round(max(0.0, float(vat)), 2)
+        late_fee = round(max(0.0, float(late_fee)), 2)
+        if amount <= 0:
+            raise ValueError("El monto del pago debe ser mayor que cero.")
+        principal = round(amount - interest - vat - late_fee, 2)
+        balance_before = max(
+            0.0, -self.balances()[account_id].today
+        )
+        if balance_before <= 0.005:
+            raise ValueError("El crédito ya está liquidado.")
+        if principal > balance_before + 0.01:
+            raise ValueError(
+                "El pago excede el capital pendiente. Usa el pago anticipado."
+            )
+        source = payment_account_id or loan.payment_account_id
+        if source == account_id:
+            raise ValueError(
+                "La cuenta de pago debe ser distinta de la cuenta del crédito."
+            )
+        txn_date = (payment_date or date.today()).isoformat()
+        group = uuid.uuid4().hex
+        self._insert_transfer(
+            TransactionDraft(
+                date=txn_date,
+                account_id=int(source),
+                payee=loan.institution,
+                category_id=None,
+                amount=amount,
+                memo=f"Pago de crédito · {loan.institution}",
+                cleared=True,
+                payment="Bank transfer",
+            ),
+            account_id,
+            group,
+        )
+        cost = round(interest + vat + late_fee, 2)
+        if cost > 0.005:
+            cursor = self.conn.execute(
+                "INSERT INTO transactions("
+                "account_id, date, payee, category_id, amount, memo, cleared, "
+                "reconciled, remind, flagged, voided, payment, number, tags, "
+                "transfer_id, uuid"
+                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    account_id,
+                    txn_date,
+                    loan.institution,
+                    None,
+                    -cost,
+                    f"Intereses y comisiones · {loan.institution}",
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    "Bank transfer",
+                    "",
+                    "loan",
+                    None,
+                    uuid.uuid4().hex,
+                ),
+            )
+            expense_id = int(cursor.lastrowid)
+            splits: list[SplitDraft] = []
+            if interest > 0.005:
+                splits.append(
+                    SplitDraft(
+                        category_id=self.ensure_category(
+                            "Interest", "expense"
+                        ),
+                        amount=-interest,
+                        memo="Interés",
+                    )
+                )
+            if vat > 0.005:
+                splits.append(
+                    SplitDraft(
+                        category_id=self.ensure_category("VAT", "expense"),
+                        amount=-vat,
+                        memo="IVA",
+                    )
+                )
+            if late_fee > 0.005:
+                splits.append(
+                    SplitDraft(
+                        category_id=self.ensure_category(
+                            "Late fees", "expense"
+                        ),
+                        amount=-late_fee,
+                        memo="Moratorio",
+                    )
+                )
+            self._insert_splits(expense_id, splits)
+
+        now = datetime.now().isoformat(timespec="seconds")
+        cursor = self.conn.execute(
+            """
+            INSERT INTO personal_loan_payments(
+                account_id, installment_id, date, amount, interest, vat,
+                late_fee, principal, commission, transfer_id, notes, created_at
+            ) VALUES (?,?,?,?,?,?,?,?,0,?,?,?)
+            """,
+            (
+                account_id,
+                installment_id,
+                txn_date,
+                amount,
+                interest,
+                vat,
+                late_fee,
+                principal,
+                group,
+                notes.strip(),
+                now,
+            ),
+        )
+        payment_id = int(cursor.lastrowid)
+        self.conn.execute(
+            """
+            UPDATE personal_loan_installments SET
+                status='paid', paid_date=?, paid_amount=?, paid_interest=?,
+                paid_vat=?, paid_late_fee=?, paid_principal=?, payment_id=?
+            WHERE id=?
+            """,
+            (
+                txn_date,
+                amount,
+                interest,
+                vat,
+                late_fee,
+                principal,
+                payment_id,
+                installment_id,
+            ),
+        )
+        balance_after = max(0.0, balance_before - principal)
+        self._rebuild_pending_installments(
+            account_id, self.loan(account_id) or loan, balance_after
+        )
+        self.conn.commit()
+        return self.loan_payments(account_id)[-1]
+
+    def post_loan_early_payment(
+        self,
+        account_id: int,
+        amount: float,
+        *,
+        payment_date: date | None = None,
+        payment_account_id: int | None = None,
+        notes: str = "",
+    ) -> LoanPayment:
+        """Abono a capital con comisión de prepago y recálculo del saldo."""
+        loan = self.loan(account_id)
+        if loan is None:
+            raise ValueError("El crédito no tiene contrato.")
+        balance_before = max(0.0, -self.balances()[account_id].today)
+        if balance_before <= 0.005:
+            raise ValueError("El crédito ya está liquidado.")
+        amount = round(min(float(amount), balance_before), 2)
+        if amount <= 0:
+            raise ValueError("El abono debe ser mayor que cero.")
+        total_payoff = amount >= balance_before - 0.01
+        pct = (
+            loan.prepay_total_pct
+            if total_payoff
+            else loan.prepay_partial_pct
+        )
+        commission = round(amount * max(0.0, pct) / 100.0, 2)
+        commission_vat = round(commission * loan.vat_rate, 2)
+        source = payment_account_id or loan.payment_account_id
+        if source == account_id:
+            raise ValueError(
+                "La cuenta de pago debe ser distinta de la cuenta del crédito."
+            )
+        txn_date = (payment_date or date.today()).isoformat()
+        group = uuid.uuid4().hex
+        self._insert_transfer(
+            TransactionDraft(
+                date=txn_date,
+                account_id=int(source),
+                payee=loan.institution,
+                category_id=None,
+                amount=amount,
+                memo=f"Abono a capital · {loan.institution}",
+                cleared=True,
+                payment="Bank transfer",
+            ),
+            account_id,
+            group,
+        )
+        commission_total = round(commission + commission_vat, 2)
+        if commission_total > 0.005:
+            cursor = self.conn.execute(
+                "INSERT INTO transactions("
+                "account_id, date, payee, category_id, amount, memo, cleared, "
+                "reconciled, remind, flagged, voided, payment, number, tags, "
+                "transfer_id, uuid"
+                ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    int(source),
+                    txn_date,
+                    loan.institution,
+                    None,
+                    -commission_total,
+                    f"Comisión por pago anticipado · {loan.institution}",
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    "Bank transfer",
+                    "",
+                    "loan",
+                    None,
+                    uuid.uuid4().hex,
+                ),
+            )
+            expense_id = int(cursor.lastrowid)
+            splits: list[SplitDraft] = []
+            if commission > 0.005:
+                splits.append(
+                    SplitDraft(
+                        category_id=self.ensure_category(
+                            "Prepayment fees", "expense"
+                        ),
+                        amount=-commission,
+                        memo="Comisión por prepago",
+                    )
+                )
+            if commission_vat > 0.005:
+                splits.append(
+                    SplitDraft(
+                        category_id=self.ensure_category("VAT", "expense"),
+                        amount=-commission_vat,
+                        memo="IVA comisión",
+                    )
+                )
+            self._insert_splits(expense_id, splits)
+
+        now = datetime.now().isoformat(timespec="seconds")
+        cursor = self.conn.execute(
+            """
+            INSERT INTO personal_loan_payments(
+                account_id, installment_id, date, amount, interest, vat,
+                late_fee, principal, commission, transfer_id, notes, created_at
+            ) VALUES (?,NULL,?,?,0,0,0,?,?,?,?,?)
+            """,
+            (
+                account_id,
+                txn_date,
+                round(amount + commission_total, 2),
+                amount,
+                commission_total,
+                group,
+                notes.strip(),
+                now,
+            ),
+        )
+        payment_id = int(cursor.lastrowid)
+        balance_after = max(0.0, balance_before - amount)
+        self._rebuild_pending_installments(
+            account_id, self.loan(account_id) or loan, balance_after
+        )
+        self.conn.commit()
+        payment = next(
+            item for item in self.loan_payments(account_id) if item.id == payment_id
+        )
+        return payment
+
+    def post_loan_commission(
+        self, account_id: int, payment_date: date | None = None
+    ) -> float:
+        """Registra la comisión de apertura como gasto, si se cobra aparte."""
+        loan = self.loan(account_id)
+        if loan is None:
+            raise ValueError("El crédito no existe.")
+        if loan.commission_posted:
+            raise ValueError("La comisión de apertura ya está registrada.")
+        if loan.commission_timing == "financed":
+            raise ValueError(
+                "La comisión está financiada; forma parte del crédito."
+            )
+        commission = opening_commission(
+            loan.principal,
+            loan.total_to_pay,
+            loan.opening_commission_pct,
+            loan.commission_includes_vat,
+            loan.vat_rate,
+            loan.commission_base,
+        )
+        if commission.total <= 0.005:
+            raise ValueError("El contrato no tiene comisión de apertura.")
+        txn_date = (payment_date or date.today()).isoformat()
+        cursor = self.conn.execute(
+            "INSERT INTO transactions("
+            "account_id, date, payee, category_id, amount, memo, cleared, "
+            "reconciled, remind, flagged, voided, payment, number, tags, "
+            "transfer_id, uuid"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                loan.payment_account_id,
+                txn_date,
+                loan.institution,
+                None,
+                -commission.total,
+                f"Comisión de apertura · {loan.institution}",
+                1,
+                0,
+                0,
+                0,
+                0,
+                "Bank transfer",
+                "",
+                "loan",
+                None,
+                uuid.uuid4().hex,
+            ),
+        )
+        expense_id = int(cursor.lastrowid)
+        splits: list[SplitDraft] = []
+        if commission.fee > 0.005:
+            splits.append(
+                SplitDraft(
+                    category_id=self.ensure_category(
+                        "Loan fees", "expense"
+                    ),
+                    amount=-commission.fee,
+                    memo="Comisión de apertura",
+                )
+            )
+        if commission.vat > 0.005:
+            splits.append(
+                SplitDraft(
+                    category_id=self.ensure_category("VAT", "expense"),
+                    amount=-commission.vat,
+                    memo="IVA comisión",
+                )
+            )
+        self._insert_splits(expense_id, splits)
+        self.conn.execute(
+            "UPDATE personal_loans SET commission_posted=1, updated_at=? "
+            "WHERE account_id=?",
+            (
+                datetime.now().isoformat(timespec="seconds"),
+                account_id,
+            ),
+        )
+        self.conn.commit()
+        return commission.total
+
+    def loan_alerts(
+        self,
+        alert_days: list[int] | tuple[int, ...] = (7, 3, 0),
+        *,
+        include_overdue: bool = True,
+    ) -> list[LoanAlert]:
+        """Avisos de vencimiento y atraso, con moratorio estimado."""
+        today = date.today()
+        wanted = {int(day) for day in alert_days}
+        alerts: list[LoanAlert] = []
+        rows = self._rows(
+            """
+            SELECT i.*, l.institution, l.late_rate, l.grace_days,
+                   l.vat_rate, l.rate_includes_vat, a.name AS account_name
+            FROM personal_loan_installments i
+            JOIN personal_loans l ON l.account_id=i.account_id
+            JOIN accounts a ON a.id=i.account_id
+            WHERE i.status!='paid'
+            ORDER BY i.due_date, i.account_id, i.number
+            """
+        )
+        for row in rows:
+            due = date.fromisoformat(str(row["due_date"]))
+            days_until = (due - today).days
+            if days_until < 0:
+                if not include_overdue:
+                    continue
+                _interest, _vat, total_fee = late_fee(
+                    float(row["payment"]),
+                    float(row["late_rate"]),
+                    -days_until,
+                    int(row["grace_days"]),
+                    float(row["vat_rate"]),
+                    bool(row["rate_includes_vat"]),
+                )
+                kind = "overdue"
+                message = (
+                    f"Vencida hace {abs(days_until)} día(s)"
+                    + (
+                        f" · moratorio estimado $ {total_fee:,.2f}"
+                        if total_fee
+                        else ""
+                    )
+                )
+            elif days_until == 0:
+                if 0 not in wanted:
+                    continue
+                kind = "due"
+                message = "Vence hoy"
+                total_fee = 0.0
+            elif days_until in wanted:
+                kind = "upcoming"
+                message = f"Vence en {days_until} día(s)"
+                total_fee = 0.0
+            else:
+                continue
+            alerts.append(
+                LoanAlert(
+                    account_id=int(row["account_id"]),
+                    account_name=str(row["account_name"]),
+                    installment_number=int(row["number"]),
+                    due_date=due.isoformat(),
+                    days_until=days_until,
+                    kind=kind,
+                    message=message,
+                    late_fee=total_fee,
+                )
+            )
+        return alerts
 
     def balances(self, as_of: date | None = None) -> dict[int, Balance]:
         today = (as_of or date.today()).isoformat()
@@ -1157,6 +2218,16 @@ class DataStore:
             "UPDATE scheduled SET category_id=? WHERE category_id=?",
             (target, category_id),
         )
+        for column in (
+            "interest_category_id",
+            "vat_category_id",
+            "late_fee_category_id",
+            "prepay_fee_category_id",
+        ):
+            self.conn.execute(
+                f"UPDATE personal_loans SET {column}=? WHERE {column}=?",
+                (target, category_id),
+            )
         self.conn.execute(
             "UPDATE categories SET parent_id=NULL WHERE parent_id=?", (category_id,)
         )

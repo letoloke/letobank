@@ -199,6 +199,57 @@ def remember_ledger_status(status: str, environ: dict[str, str] | None = None) -
     _write(data, environ)
 
 
+DEFAULT_LOAN_ALERT_DAYS = (7, 3, 0)
+
+
+def loan_alert_days(environ: dict[str, str] | None = None) -> list[int]:
+    """Días de anticipación para los avisos de mensualidades."""
+    stored = _read(environ).get("loan_alert_days")
+    if isinstance(stored, list):
+        days: list[int] = []
+        for value in stored:
+            try:
+                day = int(value)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= day <= 365 and day not in days:
+                days.append(day)
+        if days:
+            return sorted(days, reverse=True)
+    return list(DEFAULT_LOAN_ALERT_DAYS)
+
+
+def remember_loan_alert_days(
+    days: list[int] | tuple[int, ...],
+    environ: dict[str, str] | None = None,
+) -> None:
+    cleaned = sorted(
+        {
+            int(day)
+            for day in days
+            if 0 <= int(day) <= 365
+        },
+        reverse=True,
+    )
+    data = _read(environ)
+    data["loan_alert_days"] = cleaned or list(DEFAULT_LOAN_ALERT_DAYS)
+    _write(data, environ)
+
+
+def loan_overdue_alerts(environ: dict[str, str] | None = None) -> bool:
+    """Si se muestran avisos de mensualidades vencidas."""
+    value = _read(environ).get("loan_overdue_alerts", True)
+    return value if isinstance(value, bool) else True
+
+
+def remember_loan_overdue_alerts(
+    enabled: bool, environ: dict[str, str] | None = None
+) -> None:
+    data = _read(environ)
+    data["loan_overdue_alerts"] = bool(enabled)
+    _write(data, environ)
+
+
 DEFAULT_SYNC_PORT = 8787
 
 

@@ -103,6 +103,94 @@ class Balance:
 
 
 @dataclass(slots=True)
+class Loan:
+    """Contrato de crédito asociado a una cuenta de tipo Loan."""
+
+    account_id: int
+    account_name: str
+    institution: str
+    first_payment_date: str
+    principal: float
+    total_to_pay: float
+    term_months: int
+    annual_rate: float
+    rate_type: str
+    rate_includes_vat: bool
+    cat: float | None
+    late_rate: float
+    grace_days: int
+    opening_commission_pct: float
+    commission_base: str
+    commission_includes_vat: bool
+    commission_timing: str
+    commission_posted: bool
+    prepay_partial_pct: float
+    prepay_total_pct: float
+    vat_rate: float
+    payment_account_id: int
+    payment_account_name: str
+    payment: float
+    notes: str = ""
+    balance: float = 0.0
+    paid_count: int = 0
+    remaining_count: int = 0
+    next_due: str = ""
+
+
+@dataclass(slots=True)
+class LoanInstallment:
+    id: int
+    account_id: int
+    number: int
+    due_date: str
+    payment: float
+    interest: float
+    vat: float
+    principal: float
+    balance: float
+    status: str = "pending"
+    paid_date: str = ""
+    paid_amount: float = 0.0
+    paid_interest: float = 0.0
+    paid_vat: float = 0.0
+    paid_late_fee: float = 0.0
+    paid_principal: float = 0.0
+    payment_id: int | None = None
+
+    @property
+    def paid(self) -> bool:
+        return self.status == "paid"
+
+
+@dataclass(slots=True)
+class LoanPayment:
+    id: int
+    account_id: int
+    installment_id: int | None
+    date: str
+    amount: float
+    interest: float
+    vat: float
+    late_fee: float
+    principal: float
+    commission: float = 0.0
+    transfer_id: str = ""
+    notes: str = ""
+
+
+@dataclass(slots=True)
+class LoanAlert:
+    account_id: int
+    account_name: str
+    installment_number: int
+    due_date: str
+    days_until: int
+    kind: str
+    message: str
+    late_fee: float = 0.0
+
+
+@dataclass(slots=True)
 class ScheduledItem:
     id: int
     account_id: int

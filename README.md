@@ -434,9 +434,117 @@ can be hidden from **View → Budgets Panel**.
   A budget on a category also counts its subcategories' spending, and
   subcategories can carry their own budget.
 
+## Créditos personales
+
+![Lista de créditos](screenshots/prestamos.png)
+
+**Manage → Créditos…** abre el módulo. Un crédito es una cuenta de tipo
+**Loan** más un contrato. Al crear el crédito desde el módulo, la cuenta se
+crea automáticamente con el capital como saldo negativo.
+
+### Alta del contrato
+
+**Manage → Créditos… → Nuevo crédito…** captura:
+
+- institución, fecha del primer pago
+- monto del crédito (capital), monto total a pagar y plazo en mensualidades
+- pago mensual (por defecto `total a pagar ÷ plazo`, editable)
+- tasa anual ordinaria, tipo de tasa (fija/variable), si la tasa ya incluye IVA
+- CAT (dato capturado, no calculado)
+- tasa moratoria anual y días de gracia
+- comisión de apertura, base, si lleva IVA y momento de cobro
+- comisiones por pago anticipado parcial y total
+- IVA configurable (16% por defecto), cuenta de pago y notas
+
+La comisión de apertura se calcula como
+`base × porcentaje × (1 + IVA)` cuando lleva IVA. En el ejemplo:
+`37,000 × 1% × 1.16 = 429.20`.
+
+### Tabla de amortización
+
+![Detalle del crédito](screenshots/prestamos-detalle.png)
+
+**Abrir…** muestra el contrato, el saldo, la tabla estimada por mensualidad
+(saldo inicial, interés, IVA, capital, pago y saldo final) y el estado de cada
+mensualidad. El interés es `saldo insoluto × tasa anual ÷ 12`; el IVA se
+calcula solo sobre intereses y comisiones, nunca sobre el capital. La última
+mensualidad absorbe el saldo restante.
+
+El módulo muestra siempre:
+
+> **Cálculo estimado; el contrato prevalece.**
+
+La estimación puede diferir del contrato. En el ejemplo del Excel, el costo
+estimado es `3,345.01` contra `3,213.92` del contrato; la diferencia se muestra
+en el formulario. Por eso el pago, el interés y el IVA se pueden corregir al
+registrar cada mensualidad.
+
+### Pagos
+
+![Registrar pago](screenshots/prestamos-pago.png)
+
+El botón **Registrar pago** crea el movimiento real:
+
+- una **transferencia** por el total pagado desde la cuenta de pago hacia la
+  cuenta del crédito
+- un **gasto con divisiones** en la cuenta del crédito por interés, IVA y
+  moratorio
+
+El neto reduce el capital del crédito. La cuenta de pago muestra una sola
+salida por el total, lo que facilita conciliarla con el banco. Los intereses,
+el IVA y el moratorio aparecen en reportes y presupuestos como gastos.
+
+En el diálogo de pago puedes cambiar la fecha real, la cuenta, el monto, el
+interés, el IVA y el moratorio. El capital aplicado y el saldo resultante se
+recalculan antes de guardar.
+
+### Moratorio
+
+Después de los días de gracia:
+
+`monto vencido × tasa moratoria anual × días de atraso ÷ 360`, más IVA.
+
+Ejemplo: `6,702.32 × 46% × 10 ÷ 360 = 85.64`; con IVA de 16% el moratorio
+estimado es `99.34`. El diálogo de pago lo propone y permite corregirlo.
+
+### Pagos anticipados
+
+**Pago anticipado…** aplica un abono directo a capital. La app usa la comisión
+parcial o total del contrato, agrega IVA sobre la comisión, registra la
+transferencia y recalcula las mensualidades restantes. Si el abono liquida el
+crédito, se aplica la comisión total y se eliminan las mensualidades
+pendientes.
+
+### Avisos
+
+Por defecto se muestran avisos:
+
+- 7 días antes del vencimiento
+- 3 días antes
+- el día del vencimiento
+- de atraso, con el moratorio estimado
+
+La lista de avisos aparece al abrir **Créditos…**, y al iniciar la app se
+muestra un aviso si hay alguno pendiente. **Configurar avisos…** permite
+cambiar los días y activar o desactivar los avisos de atraso.
+
+### Correcciones y limitaciones
+
+- Después de registrar pagos, el capital original, el plazo y la fecha del
+  primer pago quedan bloqueados; la tasa, el pago mensual, el total y las notas
+  se pueden editar.
+- La tasa variable se guarda, pero la tabla se calcula como tasa fija hasta
+  que actualices la tasa del contrato.
+- La comisión de apertura se incluye en el costo estimado. Si el contrato la
+  cobra aparte o la descuenta del monto, usa **Registrar comisión apertura**
+  en el detalle para registrarla como gasto; si es financiada, inclúyela en el
+  capital o en el total del contrato.
+- No se importan tablas oficiales del banco ni se calcula el CAT; el CAT se
+  captura tal como aparece en el contrato.
+
 ## What the welcome page includes
 
-- **Account tree** — Bank, Cash, Credit card and Savings groups with collapsible rows, alert markers for accounts with unreconciled transactions, and the four reference columns: **Reconciled, Cleared, Today, Future**. **Preferences → Columns** chooses which of those balance columns are shown; **Reconciled** is always kept. Group totals and the grand total update from the ledger. Account names stay readable when the sidebar narrows: unwanted or overflowing balance columns drop away, least important first, instead of truncating the names. The list opens focused: **↑/↓** walk the accounts, **Home/End** jump, and **Enter** opens the selected account's ledger.
+- **Account tree** — Bank, Cash, Credit card, Loan and Savings groups with collapsible rows, alert markers for accounts with unreconciled transactions, and the four reference columns: **Reconciled, Cleared, Today, Future**. **Preferences → Columns** chooses which of those balance columns are shown; **Reconciled** is always kept. Group totals and the grand total update from the ledger. Account names stay readable when the sidebar narrows: unwanted or overflowing balance columns drop away, least important first, instead of truncating the names. The list opens focused: **↑/↓** walk the accounts, **Home/End** jump, and **Enter** opens the selected account's ledger.
 - **Spending donut** — top ten expense categories plus *Other*, drawn with `QPainter`. Switch the footer to **Income** for the top ten income categories, change periods from the same footer, and pick **Donut**, **Pie** or **Bars** as the chart style (remembered). The category legend sits below the chart in up to two columns; hovering a slice or legend row shows that category's name, amount and share in the donut hole. **Click a legend row to isolate that category** (its slice stays bright and the rest dim; click again to restore), or **double-click** it to open the category's transaction list. Clicking a slice or bar opens the transaction list directly.
 - **Spending & Revenue bars** — twelve months of income above zero and spending below, with the exact plotting style of the reference (green up, red down, 100k grid, year tag). Hover a month for a crosshair and readout with income, spending and net; **click to pin** the readout, click again to unpin, and **double-click** a month to open it in the Reports window. When the charts row gets too narrow, Spending & Revenue hides so Top Spending stays readable, and returns when the window widens.
 - **Scheduled strip** — Scheduled lists upcoming bills; Future and Remind are filtered views of the ledger (posted future-dated transactions and reminder-flagged transactions), just like HomeBank. **Remind** is the default tab; **Preferences → Tabs** sets the first/second/third order, and the first tab is the one shown. Scheduled rows have working **Skip**, **Edit & Post** and **Post** actions; ledger rows open the account ledger. The bottom area is split horizontally, with a compact **Budgets** panel on the right.
@@ -460,6 +568,7 @@ The demo figures are aligned to the reference: last 30 days **$167,248.99**, rec
 - **Mercado Pago import** — accepts either text-based credit-card PDF statements or the raw Mercado Pago CSV export. PDFs preserve installment labels, skip the opening balance and keep purchases positive and payments negative. The CSV export writes an amount row plus a separate fee row when `FEE_AMOUNT` is nonzero, labels payouts **Retiro**, joins `SOURCE_ID - SALE_DETAIL - POI_ID - EXTERNAL_REFERENCE` in the memo (fee rows add **Comisión**), tags **Antillas** / **Six Contoy**, sets payment to **MercadoPago**, and reports a settlement-total mismatch in the import note.
 - **Reports window** — HomeBank-style Display panel, Category/Payee/Account and monthly grouping, Expense/Income types, date presets and custom ranges, search and account filters, and table, pie, bar and Sankey views. Transfers are excluded from the income/expense totals. Category pie slices, legend rows and bars open that category's transaction list using the report's date range, account and search; **(no category)** opens the uncategorized list; non-category charts select the matching table row. Listed transactions can be edited in place and the report refreshes after saving. Hovering a category row highlights the matching dashboard donut slice, and hovering the dashboard donut highlights the report row (both windows can stay open); inside the pie view, hovering a slice highlights its legend row and vice versa.
 - **Budgets window** — monthly per-category expense budgets with progress bars, remaining/over amounts, month navigation, a configurable day-of-month period start and six-month trend charts that zoom into a larger dialog; the dashboard embeds a compact version beside the scheduled strip.
+- **Créditos personales** — Loan account type, contract capture (capital, total a pagar, plazo, tasas, CAT, comisión de apertura, moratorio y comisiones de prepago), tabla de amortización estimada, pagos por transferencia, pagos anticipados y avisos configurables.
 - **Payee manager** — registered payees with posted/scheduled counts, unique names, optional notes, safe rename propagation and reassignment-before-delete for linked transactions.
 - **Automatic assignment rules** — a rules manager with multiple conditions combined with ANY/ALL (memo/payee search, case-sensitive and regex matching, optional amount filters with AND/OR) and one shared Assignments set (payee, category, payment, tags and notes, each with overwrite-or-fill-empty behavior); rules run on newly added and imported transactions.
 - **Subcategories** — a category manager with separate Expense/Income tabs, a parent/child tree, per-category transaction counts, expand/collapse and name/count/**manual** sorting, drag-and-drop to reparent or reorder categories, a **Color…** action for the selected category's tag color, add/edit/delete, per-category transaction lists with search, click-to-sort columns, inline transaction editing, subcategory roll-up and an **Include voided** toggle (voided rows are hidden by default), two-level `Parent : Child` categories everywhere (editor, ledger, CSV import/export), and roll-ups in the donut, report charts and budgets.
@@ -939,7 +1048,7 @@ tests/test_omarchy.py       palette parsing, dark/light tokens and fallbacks
 python3 -m unittest discover -s tests -v
 ```
 
-Four hundred and twenty-nine tests cover the reference balances, the rolling donut total and income breakdown, selectable date formats and their default, the saved ledger status filter including the No tags view, bulk ledger editing, ledger undo, sortable ledger columns with selection restoration, number column, remembered column visibility and combined Amount mode, selected sums including voided rows, post-edit reselection with active-filter preservation and account following, reopening a ledger on the last edited transaction, ledger transaction copy/paste, bare-number amount/memo search and amount expressions, memo and amount clipboard, the E edit shortcut, rule search and applying rules to existing ledger transactions with modified-count feedback, saved templates (storage and order, editor round-trips, status assignment and migration, manager search, duplication and deletion, template-picker arrow navigation and Enter-to-apply, applying a chosen template, per-field overwrite/fill-empty, memo append, transfer/split skipping and ledger integration), payee CRUD and reassignment, strict payee/category typing and category autocomplete focus, Markdown activity history, database switching, Ctrl+R reconciliation in the ledger and transaction editor, split transactions (storage, editing, balanced allocation, ledger children, reports, budgets, category lists and undo), income-to-transfer direction and account restoration, uncategorized category highlighting, transfer and voided category labels, permanent transfer tags with migration, responsive account-sidebar columns, exact-amount highlighting for voiding with its Alt+V hint, assignment rules (multiple conditions with ANY/ALL, missing-rule creation from search, memo/payee matching, case sensitivity, regular expressions, amount operators and AND/OR, overwrite versus fill-empty, storage, add and import integration and the rules dialogs), subcategories (typed creation in the editor and imports, storage, reports, budgets, category transaction lists with header sorting and editing, voided-row toggle, transaction counts with parent roll-up and split de-duplication, name/count sorting, search, single and multi-category deletion, E confirmation, Enter-to-edit and the Expense/Income manager tabs), monthly budgets with configurable period start days and six-month budget trends, interactive chart drill-down (dashboard slices and months, report category and uncategorized transaction lists with date/account/search filters, non-category row selection, transfer exclusion from reports, Sankey account-to-group flows with Other folding), app-wide internal-window-name watermarks with click-to-copy behavior, the dashboard budgets panel beside the scheduled strip, posting schedules, running ledger balances, reconciled/cleared transitions, voided transactions, unreconciled-account alerts, the searchable Ctrl+K shortcut list and its application-wide action (including modal dialogs), HomeBank automatic-assignment import (conditions, payees, categories, payments, tags, notes, overwrite flags, duplicates and invalid references), the 70-row HomeBank bank-CSV import, Airbnb transaction conversion with `Monto` reconciliation, custom and remembered header mappings, the Ctrl+I import menu, sortable import previews with bulk row selection/checking, memo-as-payee defaulting off, session-only NEW badges for imported rows, GO badges for LetoBank GO imports and EDIT badges for modified rows, pre-import database backups, reverting the last main-window import (including split and transfer rows), CSV round-trips, duplicate detection, report aggregation, remind flags, demo reset, the Booking/Sabee consolidation, Banamex HTML statement conversion, Mercado Pago PDF statement conversion (including installment memos, opening-balance skipping and year rollover), and Omarchy palette parsing, theme discovery and fallbacks (dark, light, contrast), the LetoBank CLI terminal theme and its monospace/zero-radius styling, the Mercado Pago CSV export transform with optional external-reference memos, saved theme snapshots, tiled/floating ledger windows, linked donut/report hover, platform-aware config/data paths, the desktop launcher entry and clean widget teardown at exit, the single-instance guard and database forwarding, the bundled LetoBank mark and multi-size app icon, the updater command, Windows asset bundling, the portable setup backup archive, multi-document imports that combine same-structure files and reject mismatched columns, accent-insensitive search across every search box, and the LAN sync endpoint (token auth, idempotent ingest, row-level validation errors and the HTTP round-trip), and QR pairing deep links.
+Four hundred and fifty tests cover the reference balances, the rolling donut total and income breakdown, selectable date formats and their default, the saved ledger status filter including the No tags view, bulk ledger editing, ledger undo, sortable ledger columns with selection restoration, number column, remembered column visibility and combined Amount mode, selected sums including voided rows, post-edit reselection with active-filter preservation and account following, reopening a ledger on the last edited transaction, ledger transaction copy/paste, bare-number amount/memo search and amount expressions, memo and amount clipboard, the E edit shortcut, rule search and applying rules to existing ledger transactions with modified-count feedback, saved templates (storage and order, editor round-trips, status assignment and migration, manager search, duplication and deletion, template-picker arrow navigation and Enter-to-apply, applying a chosen template, per-field overwrite/fill-empty, memo append, transfer/split skipping and ledger integration), payee CRUD and reassignment, strict payee/category typing and category autocomplete focus, Markdown activity history, database switching, Ctrl+R reconciliation in the ledger and transaction editor, split transactions (storage, editing, balanced allocation, ledger children, reports, budgets, category lists and undo), income-to-transfer direction and account restoration, uncategorized category highlighting, transfer and voided category labels, permanent transfer tags with migration, responsive account-sidebar columns, exact-amount highlighting for voiding with its Alt+V hint, assignment rules (multiple conditions with ANY/ALL, missing-rule creation from search, memo/payee matching, case sensitivity, regular expressions, amount operators and AND/OR, overwrite versus fill-empty, storage, add and import integration and the rules dialogs), subcategories (typed creation in the editor and imports, storage, reports, budgets, category transaction lists with header sorting and editing, voided-row toggle, transaction counts with parent roll-up and split de-duplication, name/count sorting, search, single and multi-category deletion, E confirmation, Enter-to-edit and the Expense/Income manager tabs), monthly budgets with configurable period start days and six-month budget trends, personal credit contracts with amortization, transfer payments, late fees, early payments and configurable alerts, interactive chart drill-down (dashboard slices and months, report category and uncategorized transaction lists with date/account/search filters, non-category row selection, transfer exclusion from reports, Sankey account-to-group flows with Other folding), app-wide internal-window-name watermarks with click-to-copy behavior, the dashboard budgets panel beside the scheduled strip, posting schedules, running ledger balances, reconciled/cleared transitions, voided transactions, unreconciled-account alerts, the searchable Ctrl+K shortcut list and its application-wide action (including modal dialogs), HomeBank automatic-assignment import (conditions, payees, categories, payments, tags, notes, overwrite flags, duplicates and invalid references), the 70-row HomeBank bank-CSV import, Airbnb transaction conversion with `Monto` reconciliation, custom and remembered header mappings, the Ctrl+I import menu, sortable import previews with bulk row selection/checking, memo-as-payee defaulting off, session-only NEW badges for imported rows, GO badges for LetoBank GO imports and EDIT badges for modified rows, pre-import database backups, reverting the last main-window import (including split and transfer rows), CSV round-trips, duplicate detection, report aggregation, remind flags, demo reset, the Booking/Sabee consolidation, Banamex HTML statement conversion, Mercado Pago PDF statement conversion (including installment memos, opening-balance skipping and year rollover), and Omarchy palette parsing, theme discovery and fallbacks (dark, light, contrast), the LetoBank CLI terminal theme and its monospace/zero-radius styling, the Mercado Pago CSV export transform with optional external-reference memos, saved theme snapshots, tiled/floating ledger windows, linked donut/report hover, platform-aware config/data paths, the desktop launcher entry and clean widget teardown at exit, the single-instance guard and database forwarding, the bundled LetoBank mark and multi-size app icon, the updater command, Windows asset bundling, the portable setup backup archive, multi-document imports that combine same-structure files and reject mismatched columns, accent-insensitive search across every search box, and the LAN sync endpoint (token auth, idempotent ingest, row-level validation errors and the HTTP round-trip), and QR pairing deep links.
 
 ## Notes / limitations
 

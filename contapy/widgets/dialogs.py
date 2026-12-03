@@ -105,7 +105,7 @@ from ..omarchy import (
     theme_category_color,
 )
 from ..dates import DATE_FORMATS, qt_date_format
-from ..db import DataStore, with_transfer_tag
+from ..db import KIND_LABELS, DataStore, with_transfer_tag
 from ..models import (
     Account,
     Category,
@@ -1702,7 +1702,7 @@ class AccountDialog(QDialog):
         form.addRow("Name", self.name_edit)
 
         self.kind_combo = QComboBox()
-        for label in ("Bank", "Cash", "Credit card", "Savings"):
+        for label in KIND_LABELS:
             self.kind_combo.addItem(label, label)
         form.addRow("Type", self.kind_combo)
 

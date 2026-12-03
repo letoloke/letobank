@@ -40,6 +40,8 @@ from .config import (
     font_weights_choice,
     frame_color_settings,
     ledger_window_mode,
+    loan_alert_days,
+    loan_overdue_alerts,
     remember_chart_style,
     remember_database,
     resolved_frame_colors,
@@ -66,6 +68,7 @@ from .branding import APP_NAME
 from .widgets.budgets import BudgetWindow, BudgetsPanel
 from .widgets.charts import ChartCard, DonutChart, SpendingRevenueChart
 from .widgets.import_dialog import CsvImportDialog
+from .widgets.prestamos import LoanContractDialog, LoansDialog
 from .widgets.ledger import LedgerWindow
 from .widgets.payees import PayeesDialog
 from .widgets.phone import ConnectPhoneDialog
@@ -134,6 +137,11 @@ class MainWindow(QMainWindow):
         self._activity_timer.setInterval(5 * 60 * 1000)
         self._activity_timer.timeout.connect(self._flush_activity)
         self._activity_timer.start()
+
+        self._loan_alert_timer = QTimer(self)
+        self._loan_alert_timer.setSingleShot(True)
+        self._loan_alert_timer.timeout.connect(self._notify_loan_alerts)
+        self._loan_alert_timer.start(1200)
 
     # ------------------------------------------------------------------ chrome
     def _build_menus(self) -> None:
@@ -226,6 +234,7 @@ class MainWindow(QMainWindow):
         self.act_payees = self._action("Payees…", self.show_payees)
         self.act_templates = self._action("Templates…", self.show_templates)
         self.act_rules = self._action("Rules…", self.show_rules)
+        self.act_loans = self._action("Créditos…", self.show_loans)
         manage_menu = bar.addMenu("Manage")
         manage_menu.addAction(self.act_new_account)
         manage_menu.addAction(self.act_edit_account)
@@ -235,6 +244,7 @@ class MainWindow(QMainWindow):
         manage_menu.addAction(self.act_payees)
         manage_menu.addAction(self.act_templates)
         manage_menu.addAction(self.act_rules)
+        manage_menu.addAction(self.act_loans)
 
         self.act_open_ledger = self._action(
             "Open Account Ledger", self.open_selected_ledger, "Ctrl+L"
@@ -803,12 +813,40 @@ class MainWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         name, kind, opening = dialog.values()
-        self.store.add_account(name, kind, opening)
+        account_id = self.store.add_account(name, kind, opening)
         self._record_activity(
             "New account", f"{name} · {kind} · opening {money(opening)}"
         )
         self.refresh_all()
         self.show_toast(f"Added account {name}")
+        if kind == "Loan":
+            contract = LoanContractDialog(self.store, account_id, self)
+            if contract.exec() == QDialog.DialogCode.Accepted:
+                self._record_activity("Set up loan", name)
+                self.refresh_all()
+                self.show_toast(f"Loan {name} set up")
+
+    def show_loans(self) -> None:
+        dialog = LoansDialog(self.store, self)
+        dialog.exec()
+        if dialog.changed:
+            self.refresh_all()
+        if dialog.posted:
+            self._record_activity("Posted loan payment")
+            self.show_toast("Loan payment posted")
+        elif dialog.changed:
+            self._record_activity("Updated loans")
+
+    def _notify_loan_alerts(self) -> None:
+        if not self.isVisible():
+            return
+        alerts = self.store.loan_alerts(
+            loan_alert_days(), include_overdue=loan_overdue_alerts()
+        )
+        if alerts:
+            self.show_toast(
+                f"{len(alerts)} aviso(s) de créditos · Manage → Créditos…"
+            )
 
     def edit_selected_account(self) -> None:
         if self.accounts_panel.selected_id is not None:

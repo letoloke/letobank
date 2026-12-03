@@ -11,6 +11,7 @@ from contapy.config import (
     CHART_STYLES,
     DEFAULT_FRAME_COLORS,
     DEFAULT_LEDGER_STATUS,
+    DEFAULT_LOAN_ALERT_DAYS,
     DEFAULT_STRIP_ORDER,
     FRAME_PANEL_KEYS,
     LEDGER_WINDOW_MODES,
@@ -29,6 +30,8 @@ from contapy.config import (
     frame_color_settings,
     last_database,
     ledger_status_choice,
+    loan_alert_days,
+    loan_overdue_alerts,
     ledger_window_mode,
     remember_account_columns,
     remember_category_colors,
@@ -41,6 +44,8 @@ from contapy.config import (
     remember_font_weights,
     remember_frame_colors,
     remember_ledger_status,
+    remember_loan_alert_days,
+    remember_loan_overdue_alerts,
     remember_ledger_window_mode,
     remember_strip_tab_order,
     remember_theme,
@@ -322,6 +327,18 @@ class ConfigTests(unittest.TestCase):
         config.parent.mkdir(parents=True)
         config.write_text('{"ledger_status": "exploded"}', encoding="utf-8")
         self.assertEqual(ledger_status_choice(self.env), "any")
+
+    def test_loan_alert_days_default_and_round_trip(self) -> None:
+        self.assertEqual(
+            loan_alert_days(self.env), list(DEFAULT_LOAN_ALERT_DAYS)
+        )
+        remember_loan_alert_days([10, 2, 0], self.env)
+        self.assertEqual(loan_alert_days(self.env), [10, 2, 0])
+
+    def test_loan_overdue_alerts_default_and_round_trip(self) -> None:
+        self.assertTrue(loan_overdue_alerts(self.env))
+        remember_loan_overdue_alerts(False, self.env)
+        self.assertFalse(loan_overdue_alerts(self.env))
 
 
 if __name__ == "__main__":
