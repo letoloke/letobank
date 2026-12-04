@@ -12,9 +12,11 @@ from contapy.config import (
     DEFAULT_FRAME_COLORS,
     DEFAULT_LEDGER_STATUS,
     DEFAULT_LOAN_ALERT_DAYS,
+    DEFAULT_SCHEDULED_COLUMNS,
     DEFAULT_STRIP_ORDER,
     FRAME_PANEL_KEYS,
     LEDGER_WINDOW_MODES,
+    SCHEDULED_COLUMN_KEYS,
     STRIP_TABS,
     account_columns_choice,
     apply_theme_snapshot,
@@ -47,9 +49,11 @@ from contapy.config import (
     remember_loan_alert_days,
     remember_loan_overdue_alerts,
     remember_ledger_window_mode,
+    remember_scheduled_columns,
     remember_strip_tab_order,
     remember_theme,
     resolved_frame_colors,
+    scheduled_columns_choice,
     strip_tab_order,
     theme_choice,
     theme_snapshot,
@@ -220,6 +224,23 @@ class ConfigTests(unittest.TestCase):
         )
         remember_account_columns([], self.env)
         self.assertEqual(account_columns_choice(self.env), ["reconciled"])
+
+    def test_scheduled_columns_default_to_all_and_round_trip(self) -> None:
+        self.assertEqual(
+            scheduled_columns_choice(self.env),
+            list(DEFAULT_SCHEDULED_COLUMNS),
+        )
+        remember_scheduled_columns(["date", "payee", "memo"], self.env)
+        self.assertEqual(
+            scheduled_columns_choice(self.env), ["date", "payee", "memo"]
+        )
+        remember_scheduled_columns(["memo", "bogus", "memo"], self.env)
+        self.assertEqual(scheduled_columns_choice(self.env), ["memo"])
+        remember_scheduled_columns([], self.env)
+        self.assertEqual(
+            scheduled_columns_choice(self.env),
+            list(DEFAULT_SCHEDULED_COLUMNS),
+        )
 
     def test_custom_theme_round_trip_and_apply(self) -> None:
         snapshot = {

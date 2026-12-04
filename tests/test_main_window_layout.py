@@ -43,6 +43,24 @@ class MainWindowLayoutTests(unittest.TestCase):
         finally:
             window.close()
 
+    def test_view_menu_exposes_scheduled_columns(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = DataStore(Path(tmp.name) / "columns.db", seed=True)
+        window = MainWindow(store)
+        try:
+            view_menu = next(
+                action.menu()
+                for action in window.menuBar().actions()
+                if action.text() == "View"
+            )
+            self.assertIn(
+                "Scheduled Columns…",
+                [action.text() for action in view_menu.actions()],
+            )
+        finally:
+            window.close()
+
 
 if __name__ == "__main__":
     unittest.main()

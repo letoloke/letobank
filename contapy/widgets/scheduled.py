@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -20,7 +21,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..config import strip_tab_order
+from ..config import (
+    DEFAULT_SCHEDULED_COLUMNS,
+    SCHEDULED_COLUMNS,
+    SCHEDULED_COLUMN_KEYS,
+    remember_scheduled_columns,
+    scheduled_columns_choice,
+    strip_tab_order,
+)
 from ..dates import format_date
 from ..models import Account, ScheduledItem
 from ..money import money
@@ -47,30 +55,39 @@ ACTION_H = 45
 
 # Content-relative x positions, tuned to the reference table.
 X_CHECK = 12
-X_DATE = 184
-X_PAYEE = 365
-X_CATEGORY = 495
-X_STATUS = 575
-X_EXPENSE_RIGHT = 675
-X_INCOME_RIGHT = 745
-X_MEMO = 784
-X_ACCOUNT = 830
-X_TOTAL_LABEL = 765
+COLUMN_START = 37
 
-HEADER_LABELS = [
-    (37, "Late"),
-    (75, "Still"),
-    (115, "Flag"),
-    (150, "Next date"),
-    (245, "Pay./Num."),
-    (320, "Payee"),
-    (448, "Category"),
-    (530, "St."),
-    (575, "Expense"),
-    (660, "Income"),
-    (740, "Memo"),
-    (830, "Account"),
-]
+_COLUMN_WIDTHS = {
+    "late": 34,
+    "still": 36,
+    "flag": 32,
+    "date": 110,
+    "number": 60,
+    "payee": 115,
+    "category": 100,
+    "status": 35,
+    "expense": 85,
+    "income": 70,
+    "memo": 80,
+    "account": 120,
+}
+
+# A little breathing room so a right-aligned amount does not touch the
+# left-aligned memo that follows it.
+_GAP_AFTER = {"income": 10}
+
+
+@dataclass(frozen=True, slots=True)
+class _Column:
+    key: str
+    label: str
+    width: int
+
+
+COLUMNS = tuple(
+    _Column(key, label, _COLUMN_WIDTHS[key])
+    for key, label in SCHEDULED_COLUMNS
+)
 
 
 def _ui_font(size: int = 14, weight: int = 400):
@@ -153,9 +170,13 @@ class _Tabs(QWidget):
 class _Header(QWidget):
     settingsClicked = Signal()
 
-    def __init__(self, parent: QWidget | None = None):
+    def __init__(
+        self, panel: "ScheduledPanel", parent: QWidget | None = None
+    ):
         super().__init__(parent)
+        self.panel = panel
         self.setFixedHeight(HEADER_H)
+        self.setToolTip("Right-click to choose columns")
         self.gear = IconButton(draw_gear, 22, "Preferences", parent=self)
         self.gear.move(4, 6)
         self.gear.clicked.connect(self.settingsClicked.emit)
@@ -164,6 +185,10 @@ class _Header(QWidget):
         self.gear.move(4, 6)
         super().resizeEvent(event)
 
+    def contextMenuEvent(self, event):  # noqa: N802
+        self.panel.show_column_menu(event.globalPos())
+        event.accept()
+
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(C.PANEL))
@@ -171,11 +196,16 @@ class _Header(QWidget):
             font(11 if terminal_theme() else 14, 400)
         )
         p.setPen(QColor(C.MUTED))
-        for x, label in HEADER_LABELS:
+        width = self.panel.tableViewportWidth() or self.width()
+        positions = self.panel.column_positions(width)
+        for column in COLUMNS:
+            if column.key not in positions:
+                continue
+            x, column_width = positions[column.key]
             p.drawText(
-                QRectF(x, 0, 130, HEADER_H),
+                QRectF(x, 0, column_width, HEADER_H),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                label,
+                column.label,
             )
         p.setPen(QPen(QColor(C.BORDER), 1))
         p.drawLine(0, HEADER_H - 1, self.width(), HEADER_H - 1)
@@ -303,6 +333,7 @@ class _Canvas(QWidget):
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         p.fillRect(self.rect(), QColor(C.PANEL))
         width = self.width()
+        positions = self.panel.column_positions(width)
 
         if not self.panel.visible:
             p.setPen(QColor(C.MUTED))
@@ -333,94 +364,169 @@ class _Canvas(QWidget):
             p.drawRoundedRect(QRectF(X_CHECK, y + 8, 11, 11), 2, 2)
 
             p.setFont(_ui_font(14, 400))
-            p.setPen(QColor(C.TEXT if not selected else C.ROW_SELECTED_TEXT))
-            date_label = format_date(item.next_date)
-            p.drawText(
-                QRectF(X_DATE, y, 120, ROW_H),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                date_label,
-            )
-            metrics = QFontMetrics(_ui_font(14, 400))
-            date_w = metrics.horizontalAdvance(date_label)
-            draw_calendar(p, QRectF(X_DATE + date_w + 8, y + 8, 12, 12), QColor(C.GREEN_BAR), 1.0)
+            if "date" in positions:
+                x, column_width = positions["date"]
+                date_label = format_date(item.next_date)
+                p.setPen(
+                    QColor(C.TEXT if not selected else C.ROW_SELECTED_TEXT)
+                )
+                p.drawText(
+                    QRectF(x, y, max(20, column_width - 20), ROW_H),
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignVCenter,
+                    date_label,
+                )
+                metrics = QFontMetrics(_ui_font(14, 400))
+                date_w = metrics.horizontalAdvance(date_label)
+                icon_x = x + date_w + 8
+                if icon_x + 12 <= x + column_width:
+                    draw_calendar(
+                        p,
+                        QRectF(icon_x, y + 8, 12, 12),
+                        QColor(C.GREEN_BAR),
+                        1.0,
+                    )
 
-            p.setPen(QColor(C.TEXT if not selected else C.ROW_SELECTED_TEXT))
-            p.drawText(
-                QRectF(X_PAYEE, y, 120, ROW_H),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                item.payee,
-            )
+            if "payee" in positions:
+                x, column_width = positions["payee"]
+                p.setPen(
+                    QColor(C.TEXT if not selected else C.ROW_SELECTED_TEXT)
+                )
+                p.drawText(
+                    QRectF(x, y, column_width - 4, ROW_H),
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignVCenter,
+                    item.payee,
+                )
 
-            p.setPen(QColor(C.TEXT_SOFT if not selected else C.ROW_SELECTED_TEXT))
-            p.drawText(
-                QRectF(X_CATEGORY, y, 80, ROW_H),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                item.category_name,
-            )
+            if "category" in positions:
+                x, column_width = positions["category"]
+                p.setPen(
+                    QColor(
+                        C.TEXT_SOFT if not selected else C.ROW_SELECTED_TEXT
+                    )
+                )
+                p.drawText(
+                    QRectF(x, y, column_width - 4, ROW_H),
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignVCenter,
+                    item.category_name,
+                )
 
-            if item.status == "remind":
-                draw_bell(p, QRectF(X_STATUS, y + 7, 13, 13), QColor(C.WARNING), 1.4)
-            elif item.status == "future":
-                draw_clock(p, QRectF(X_STATUS, y + 7, 13, 13), QColor(C.FUTURE), 1.4)
-            else:
-                draw_check_circle(p, QRectF(X_STATUS, y + 7, 13, 13), QColor(C.CLEARED), 1.5)
+            if "status" in positions:
+                x, _column_width = positions["status"]
+                if item.status == "remind":
+                    draw_bell(
+                        p,
+                        QRectF(x, y + 7, 13, 13),
+                        QColor(C.WARNING),
+                        1.4,
+                    )
+                elif item.status == "future":
+                    draw_clock(
+                        p,
+                        QRectF(x, y + 7, 13, 13),
+                        QColor(C.FUTURE),
+                        1.4,
+                    )
+                else:
+                    draw_check_circle(
+                        p,
+                        QRectF(x, y + 7, 13, 13),
+                        QColor(C.CLEARED),
+                        1.5,
+                    )
 
-            if item.amount < 0:
+            if item.amount < 0 and "expense" in positions:
+                x, column_width = positions["expense"]
                 p.setPen(QColor(C.ORANGE))
                 p.setFont(_ui_font(14, 400))
                 p.drawText(
-                    QRectF(X_EXPENSE_RIGHT - 150, y, 150, ROW_H),
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    QRectF(x, y, column_width, ROW_H),
+                    Qt.AlignmentFlag.AlignRight
+                    | Qt.AlignmentFlag.AlignVCenter,
                     money(item.amount),
                 )
-            elif item.amount > 0:
+            elif item.amount > 0 and "income" in positions:
+                x, column_width = positions["income"]
                 p.setPen(QColor(C.GREEN))
                 p.setFont(_ui_font(14, 400))
                 p.drawText(
-                    QRectF(X_INCOME_RIGHT - 150, y, 150, ROW_H),
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    QRectF(x, y, column_width, ROW_H),
+                    Qt.AlignmentFlag.AlignRight
+                    | Qt.AlignmentFlag.AlignVCenter,
                     money(item.amount),
                 )
 
-            p.setPen(QColor(C.MUTED))
-            p.setFont(font(13, 400))
-            p.drawText(
-                QRectF(X_MEMO, y, 80, ROW_H),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                item.memo,
-            )
-            p.setPen(QColor(C.MUTED))
-            p.drawText(
-                QRectF(X_ACCOUNT, y, 180, ROW_H),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                item.account_name,
-            )
+            if "memo" in positions:
+                x, column_width = positions["memo"]
+                p.setPen(QColor(C.MUTED))
+                p.setFont(font(13, 400))
+                p.drawText(
+                    QRectF(x, y, column_width - 4, ROW_H),
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignVCenter,
+                    item.memo,
+                )
+
+            if "account" in positions:
+                x, column_width = positions["account"]
+                p.setPen(QColor(C.MUTED))
+                p.drawText(
+                    QRectF(x, y, column_width - 4, ROW_H),
+                    Qt.AlignmentFlag.AlignLeft
+                    | Qt.AlignmentFlag.AlignVCenter,
+                    item.account_name,
+                )
 
         total_y = len(self.panel.visible) * ROW_H
         p.fillRect(QRectF(0, total_y, width, TOTAL_H), QColor(C.TOTAL_ROW))
         total_expense = sum(-i.amount for i in self.panel.visible if i.amount < 0)
         total_income = sum(i.amount for i in self.panel.visible if i.amount > 0)
         p.setFont(_ui_font(14, 600))
-        if total_expense:
+        if total_expense and "expense" in positions:
+            x, column_width = positions["expense"]
             p.setPen(QColor(C.ORANGE))
             p.drawText(
-                QRectF(X_EXPENSE_RIGHT - 150, total_y, 150, TOTAL_H),
+                QRectF(x, total_y, column_width, TOTAL_H),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                 money(-total_expense),
             )
-        if total_income:
+        if total_income and "income" in positions:
+            x, column_width = positions["income"]
             p.setPen(QColor(C.GREEN))
             p.drawText(
-                QRectF(X_INCOME_RIGHT - 150, total_y, 150, TOTAL_H),
+                QRectF(x, total_y, column_width, TOTAL_H),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                 money(total_income),
             )
-        p.setPen(QColor(C.TEXT))
-        p.drawText(
-            QRectF(X_TOTAL_LABEL, total_y, 100, TOTAL_H),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            "Total",
+        label_key = next(
+            (
+                key
+                for key in (
+                    "memo",
+                    "account",
+                    "category",
+                    "payee",
+                    "date",
+                    "late",
+                    "still",
+                    "flag",
+                    "number",
+                    "status",
+                )
+                if key in positions
+            ),
+            None,
         )
+        if label_key is not None:
+            x, column_width = positions[label_key]
+            p.setPen(QColor(C.TEXT))
+            p.drawText(
+                QRectF(x, total_y, column_width, TOTAL_H),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                "Total",
+            )
         p.end()
 
 
@@ -436,8 +542,11 @@ class ScheduledPanel(QWidget):
         self,
         parent: QWidget | None = None,
         tab_order: list[str] | None = None,
+        columns: list[str] | None = None,
     ):
         super().__init__(parent)
+        chosen = set(columns or scheduled_columns_choice())
+        self.visible_columns = chosen or set(DEFAULT_SCHEDULED_COLUMNS)
         self.items: list[ScheduledItem] = []
         self.future: list[ScheduledItem] = []
         self.remind: list[ScheduledItem] = []
@@ -462,7 +571,7 @@ class ScheduledPanel(QWidget):
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(0)
 
-        self.header = _Header(right)
+        self.header = _Header(self, right)
         self.header.settingsClicked.connect(self.settingsRequested.emit)
         right_layout.addWidget(self.header)
 
@@ -521,6 +630,71 @@ class ScheduledPanel(QWidget):
 
     def set_frame_color(self, color: str) -> None:
         self.frame.set_color(color)
+
+    # ------------------------------------------------------------- columns
+    def tableViewportWidth(self) -> int:
+        return self.scroll.viewport().width()
+
+    def column_positions(self, width: int) -> dict[str, tuple[float, int]]:
+        positions: dict[str, tuple[float, int]] = {}
+        x = float(COLUMN_START)
+        for column in COLUMNS:
+            if column.key not in self.visible_columns:
+                continue
+            column_width = column.width
+            if column.key == "account":
+                column_width = max(120, int(width - x - 8))
+            positions[column.key] = (x, column_width)
+            x += column_width + _GAP_AFTER.get(column.key, 0)
+        return positions
+
+    def set_column_visible(self, key: str, visible: bool) -> None:
+        if key not in SCHEDULED_COLUMN_KEYS:
+            return
+        if visible:
+            self.visible_columns.add(key)
+        elif len(self.visible_columns) <= 1:
+            return
+        else:
+            self.visible_columns.discard(key)
+        self._columns_changed()
+
+    def show_all_columns(self) -> None:
+        self.visible_columns = set(SCHEDULED_COLUMN_KEYS)
+        self._columns_changed()
+
+    def _columns_changed(self) -> None:
+        remember_scheduled_columns(
+            [key for key in SCHEDULED_COLUMN_KEYS if key in self.visible_columns]
+        )
+        self.header.update()
+        self.canvas.update()
+        self.canvas.updateGeometry()
+
+    def show_column_menu(self, position=None) -> None:
+        menu = QMenu(self)
+        for key, label in SCHEDULED_COLUMNS:
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key in self.visible_columns)
+            action.setEnabled(
+                key not in self.visible_columns
+                or len(self.visible_columns) > 1
+            )
+            action.toggled.connect(
+                lambda checked, column_key=key: self.set_column_visible(
+                    column_key, checked
+                )
+            )
+        menu.addSeparator()
+        menu.addAction("Show All Columns", self.show_all_columns)
+        if position is None:
+            position = (
+                self.header.mapToGlobal(self.header.rect().bottomLeft())
+                if self.isVisible()
+                else QCursor.pos()
+            )
+        menu.exec(position)
 
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)

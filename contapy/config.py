@@ -478,6 +478,61 @@ def remember_strip_tab_order(
     _write(data, environ)
 
 
+# ---------------------------------------------------- scheduled columns
+SCHEDULED_COLUMNS = (
+    ("late", "Late"),
+    ("still", "Still"),
+    ("flag", "Flag"),
+    ("date", "Next date"),
+    ("number", "Pay./Num."),
+    ("payee", "Payee"),
+    ("category", "Category"),
+    ("status", "St."),
+    ("expense", "Expense"),
+    ("income", "Income"),
+    ("memo", "Memo"),
+    ("account", "Account"),
+)
+SCHEDULED_COLUMN_KEYS = tuple(key for key, _label in SCHEDULED_COLUMNS)
+DEFAULT_SCHEDULED_COLUMNS = (
+    "date",
+    "payee",
+    "category",
+    "status",
+    "expense",
+    "income",
+    "memo",
+    "account",
+)
+
+
+def scheduled_columns_choice(
+    environ: dict[str, str] | None = None,
+) -> list[str]:
+    """Visible columns in the Scheduled panel.
+
+    The empty HomeBank-style status columns start hidden; they remain
+    available from the column menu.
+    """
+    raw = _read(environ).get("scheduled_columns")
+    if not isinstance(raw, list):
+        return list(DEFAULT_SCHEDULED_COLUMNS)
+    chosen = [key for key in SCHEDULED_COLUMN_KEYS if key in raw]
+    return chosen or list(DEFAULT_SCHEDULED_COLUMNS)
+
+
+def remember_scheduled_columns(
+    columns: list[str], environ: dict[str, str] | None = None
+) -> None:
+    """Persist the visible Scheduled-panel columns."""
+    chosen = [key for key in SCHEDULED_COLUMN_KEYS if key in columns]
+    if not chosen:
+        chosen = list(DEFAULT_SCHEDULED_COLUMNS)
+    data = _read(environ)
+    data["scheduled_columns"] = chosen
+    _write(data, environ)
+
+
 # ------------------------------------------------------- account columns
 ACCOUNT_COLUMNS = (
     ("reconciled", "Reconciled"),

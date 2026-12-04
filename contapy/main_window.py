@@ -225,6 +225,12 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.act_toggle_accounts)
         view_menu.addAction(self.act_toggle_scheduled)
         view_menu.addAction(self.act_toggle_budgets)
+        view_menu.addAction(
+            self._action(
+                "Scheduled Columns…",
+                lambda: self.scheduled_panel.show_column_menu(),
+            )
+        )
         view_menu.addSeparator()
         view_menu.addAction(self.act_refresh)
 
