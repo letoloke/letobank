@@ -15,6 +15,7 @@ from contapy.widgets.accounts import (
     VALUE_WIDTH,
     AccountRow,
     _required_name_width,
+    _value_column_width,
     _visible_value_columns,
 )
 
@@ -65,3 +66,21 @@ class AccountColumnTests(unittest.TestCase):
         self.assertEqual(
             _visible_value_columns(300, account_rows, [0, 1, 2, 3]), [0]
         )
+
+    def test_wide_balances_widen_columns_so_the_dollar_sign_fits(self) -> None:
+        account_rows = [
+            AccountRow(
+                kind="account",
+                name="Checking",
+                values=(1_234_567.89, -1_234_567.89, 0.0, 42.0),
+            )
+        ]
+        value_width = _value_column_width(account_rows)
+        self.assertGreater(value_width, VALUE_WIDTH)
+        columns = _visible_value_columns(
+            615, account_rows, value_width=value_width
+        )
+        room = (
+            615 - NAME_LEFT - RIGHT_PAD - len(columns) * value_width
+        )
+        self.assertGreaterEqual(room, _required_name_width(account_rows))

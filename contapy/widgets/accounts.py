@@ -34,6 +34,7 @@ HEADER_H = 26
 FOOTER_H = 36
 ROW_H = 25
 VALUE_WIDTH = 96
+VALUE_PAD = 10
 NAME_MIN = 150
 NAME_LEFT = 50
 RIGHT_PAD = 8
@@ -54,10 +55,31 @@ def _required_name_width(rows: list["AccountRow"]) -> int:
     )
 
 
+def _value_column_width(
+    rows: list["AccountRow"],
+    selected: list[int] | None = None,
+) -> int:
+    """Width needed for the widest balance, so the $ sign is never clipped."""
+    metrics = QFontMetrics(font(14, 600))
+    columns = selected if selected is not None else range(len(COLUMN_LABELS))
+    widest = 0
+    for row in rows:
+        if not row.values:
+            continue
+        for index in columns:
+            if 0 <= index < len(row.values):
+                widest = max(
+                    widest,
+                    metrics.horizontalAdvance(money(row.values[index])),
+                )
+    return max(VALUE_WIDTH, widest + VALUE_PAD)
+
+
 def _visible_value_columns(
     width: int,
     rows: list["AccountRow"],
     selected: list[int] | None = None,
+    value_width: int = VALUE_WIDTH,
 ) -> list[int]:
     """Selected balance columns that fit; Reconciled is always kept."""
     required = _required_name_width(rows)
@@ -68,7 +90,10 @@ def _visible_value_columns(
         column: index for index, column in enumerate(COLUMN_PRIORITY)
     }
     while True:
-        if width - NAME_LEFT - RIGHT_PAD - len(order) * VALUE_WIDTH >= required:
+        if (
+            width - NAME_LEFT - RIGHT_PAD - len(order) * value_width
+            >= required
+        ):
             return order
         droppable = [column for column in order if column != 0]
         if not droppable:
@@ -121,10 +146,13 @@ class AccountsHeader(QWidget):
             if hasattr(panel, "selected_column_indices")
             else None
         )
-        for index in reversed(_visible_value_columns(width, rows, selected)):
-            left = right - VALUE_WIDTH
+        value_width = _value_column_width(rows, selected)
+        for index in reversed(
+            _visible_value_columns(width, rows, selected, value_width)
+        ):
+            left = right - value_width
             p.drawText(
-                QRectF(left, 0, VALUE_WIDTH, HEADER_H),
+                QRectF(left, 0, value_width, HEADER_H),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                 COLUMN_LABELS[index],
             )
@@ -363,10 +391,12 @@ class _AccountCanvas(QWidget):
         width = self.width()
         group_x = max(46, int(width * 0.114))
         warn_x = max(8, int(width * 0.022))
+        selected_columns = self.panel.selected_column_indices()
+        value_width = _value_column_width(self.panel.rows, selected_columns)
         active_columns = _visible_value_columns(
-            width, self.panel.rows, self.panel.selected_column_indices()
+            width, self.panel.rows, selected_columns, value_width
         )
-        values_left = width - RIGHT_PAD - len(active_columns) * VALUE_WIDTH
+        values_left = width - RIGHT_PAD - len(active_columns) * value_width
         value_font = font(14, 400)
         bold_value_font = font(14, 600)
         name_font = font(14, 400)
@@ -464,7 +494,7 @@ class _AccountCanvas(QWidget):
                 right = width - RIGHT_PAD
                 for index in reversed(active_columns):
                     value = row.values[index]
-                    left = right - VALUE_WIDTH
+                    left = right - value_width
                     if selected:
                         color = QColor(C.ROW_SELECTED_TEXT)
                     elif value > 0.004:
@@ -475,7 +505,7 @@ class _AccountCanvas(QWidget):
                         color = QColor(C.TEXT_SOFT)
                     p.setPen(color)
                     p.drawText(
-                        QRectF(left, y, VALUE_WIDTH, ROW_H),
+                        QRectF(left, y, value_width, ROW_H),
                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                         money(value),
                     )
