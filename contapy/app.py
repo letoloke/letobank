@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from . import __version__
@@ -184,12 +184,15 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         os.environ["QT_SCALE_FACTOR"] = "1"
 
+    # The portal fixes a connection's app ID on its first call. Set the
+    # desktop file name before QApplication so Qt can register as LetoBank
+    # instead of failing with "Connection already associated with an app ID".
+    QGuiApplication.setDesktopFileName("letobank")
     app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName(APP_NAME)
     app.setApplicationVersion(__version__)
-    app.setDesktopFileName("letobank")
 
     database = startup_database(args.db)
     guard: SingleInstance | None = None
