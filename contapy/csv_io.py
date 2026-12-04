@@ -360,6 +360,8 @@ def statuses_from_row(
             return True, False, False, False, True
         if "reconcil" in status:
             return True, True, False, False, False
+        if "proceso" in status or "pending" in status:
+            return True, False, True, False, False
         if "remind" in status or "record" in status:
             return True, False, True, False, False
         if "flag" in status:

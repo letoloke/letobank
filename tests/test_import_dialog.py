@@ -294,6 +294,23 @@ class ImportDialogTests(unittest.TestCase):
         self.assertFalse(dialog.apply_rules())
         dialog.deleteLater()
 
+    def test_preview_shows_en_proceso_status(self) -> None:
+        path = self.folder / "pending.csv"
+        path.write_text(
+            "Fecha,Importe,Memo,Beneficiario,Status\n"
+            "2031-01-01,-10,Pending payment,,En proceso\n"
+            "2031-01-02,-20,Settled payment,,\n",
+            encoding="utf-8",
+        )
+        dialog = self.dialog(path)
+
+        self.assertEqual(dialog.preview.item(0, 6).text(), "En proceso")
+        self.assertEqual(dialog.preview.item(1, 6).text(), "")
+        self.assertIn(
+            "Remind flag", dialog.preview.item(0, 6).toolTip()
+        )
+        dialog.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -207,7 +207,7 @@ def transform(src: str | Path, dst: str | Path) -> tuple[int, int, int]:
                 "Importe": f"{amount:.2f}",
                 "Categoría": "",
                 "Etiquetas": "",
-                "Status": "Remind" if pending else "",
+                "Status": "En proceso" if pending else "",
             }
         )
 

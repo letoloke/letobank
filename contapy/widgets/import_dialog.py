@@ -23,7 +23,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..csv_io import CsvPlan, parse_amount, parse_date, read_csv_plan
+from ..csv_io import (
+    CsvPlan,
+    parse_amount,
+    parse_date,
+    read_csv_plan,
+    statuses_from_row,
+)
 from ..dates import format_date
 from ..db import DataStore, import_fingerprint
 from ..models import Account
@@ -389,6 +395,26 @@ class CsvImportDialog(QDialog):
         category = self.plan.value(row, "category") or "Uncategorized"
         return parsed_date.isoformat(), payee, memo, amount, category
 
+    def _preview_status(self, row: dict[str, str]) -> str:
+        """The status label shown in the import preview."""
+        raw = self.plan.value(row, "status").strip()
+        if raw:
+            return raw
+        cleared, reconciled, remind, flagged, voided = statuses_from_row(
+            self.plan, row
+        )
+        if voided:
+            return "Voided"
+        if reconciled:
+            return "Reconciled"
+        if remind:
+            return "Remind"
+        if flagged:
+            return "Flagged"
+        if not cleared:
+            return "Uncleared"
+        return ""
+
     def _header_clicked(self, column: int) -> None:
         if column == 0:
             return
@@ -418,7 +444,9 @@ class CsvImportDialog(QDialog):
 
     def _refresh_preview(self, *_args) -> None:
         existing = self.store.import_fingerprints([account.id for account in self.accounts])
-        preview_rows: list[tuple[int, str, str, str, float, str, bool]] = []
+        preview_rows: list[
+            tuple[int, str, str, str, float, str, bool, str]
+        ] = []
         duplicate_rows: set[int] = set()
         skipped = 0
         for index, row in enumerate(self.plan.rows):
@@ -435,7 +463,16 @@ class CsvImportDialog(QDialog):
             if is_duplicate:
                 duplicate_rows.add(index)
             preview_rows.append(
-                (index, date_text, payee, memo, amount, category, is_duplicate)
+                (
+                    index,
+                    date_text,
+                    payee,
+                    memo,
+                    amount,
+                    category,
+                    is_duplicate,
+                    self._preview_status(row),
+                )
             )
 
         self._valid_count = len(preview_rows)
@@ -460,6 +497,7 @@ class CsvImportDialog(QDialog):
                 amount,
                 category,
                 is_duplicate,
+                status_text,
             ) in preview_rows:
                 row_index = self.preview.rowCount()
                 self.preview.insertRow(row_index)
@@ -483,7 +521,7 @@ class CsvImportDialog(QDialog):
                 )
                 self.preview.setItem(row_index, 0, check)
 
-                status = "Duplicate" if is_duplicate else ""
+                status = status_text or ("Duplicate" if is_duplicate else "")
                 values = (
                     (1, format_date(date_text), date_text),
                     (2, payee, payee.casefold()),
@@ -498,14 +536,24 @@ class CsvImportDialog(QDialog):
                         item.setTextAlignment(
                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                         )
-                    if is_duplicate:
-                        item.setBackground(duplicate_background)
-                        if column == 6:
+                    if column == 6:
+                        if is_duplicate:
                             item.setForeground(duplicate_foreground)
-                            item.setToolTip(
+                            tooltip = (
                                 "Same memo, date and amount as an existing "
                                 "transaction in this account."
                             )
+                            if status_text:
+                                tooltip = f"{status_text} · {tooltip}"
+                            item.setToolTip(tooltip)
+                        elif status.casefold() == "en proceso":
+                            item.setForeground(QColor(C.ORANGE))
+                            item.setToolTip(
+                                "Banamex pending transaction; it will be "
+                                "imported with a Remind flag."
+                            )
+                    if is_duplicate:
+                        item.setBackground(duplicate_background)
                     self.preview.setItem(row_index, column, item)
                 if is_duplicate:
                     check.setBackground(duplicate_background)

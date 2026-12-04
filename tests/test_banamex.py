@@ -60,7 +60,7 @@ class BanamexTransformTests(unittest.TestCase):
         self.assertEqual(rows[0]["Fecha"], "2026-11-08")
         self.assertEqual(rows[0]["Memo"], "PAGO INTERBANCARIO AUT 0807593")
         self.assertEqual(rows[0]["Importe"], "560.00")
-        self.assertEqual(rows[0]["Status"], "Remind")
+        self.assertEqual(rows[0]["Status"], "En proceso")
         self.assertEqual(rows[1]["Fecha"], "2026-11-07")
         self.assertEqual(rows[1]["Importe"], "-170.00")
         self.assertEqual(rows[1]["Status"], "")
