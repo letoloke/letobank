@@ -2911,6 +2911,10 @@ class DataStore:
                     trend=trend,
                 )
             )
+        # Show the most-used budgets first; ties stay alphabetical.
+        statuses.sort(
+            key=lambda status: (-status.ratio, status.category_name.casefold())
+        )
         return statuses
 
     # --------------------------------------------------------------- reports

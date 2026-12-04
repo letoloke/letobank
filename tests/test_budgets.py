@@ -134,6 +134,24 @@ class BudgetStoreTests(unittest.TestCase):
         self.assertAlmostEqual(status.ratio, 1.2, places=4)
         self.assertAlmostEqual(status.remaining, -200, places=2)
 
+    def test_report_orders_budgets_by_percentage_used(self) -> None:
+        self.store.set_budget(self.renta, 10_000)
+        self.store.set_budget(self.food, 1_000)
+        insert_transaction(
+            self.store, self.account_id, self.renta, "2026-02-03", -2_500
+        )
+        insert_transaction(
+            self.store, self.account_id, self.food, "2026-02-04", -750
+        )
+
+        report = self.store.budget_report(date(2026, 2, 1))
+        self.assertEqual(
+            [status.category_name for status in report], ["food", "renta"]
+        )
+        self.assertEqual(
+            [round(status.ratio * 100) for status in report], [75, 25]
+        )
+
     def test_shift_month_start_handles_year_boundaries(self) -> None:
         self.assertEqual(_shift_month_start(date(2026, 1, 31), -1), date(2025, 12, 1))
         self.assertEqual(_shift_month_start(date(2025, 12, 15), 1), date(2026, 1, 1))
