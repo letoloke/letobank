@@ -478,6 +478,19 @@ class CsvImportDialog(QDialog):
                     account_id, date_text, stored_amount, memo, payee
                 )
                 is_duplicate = key in existing
+            status_text = self._preview_status(row)
+            if (
+                not is_duplicate
+                and self.credit_card_statement
+                and self._row_is_credit_card(row)
+                and account_id is not None
+            ):
+                matched = self.store.match_credit_card_transfer(
+                    account_id, date_text, stored_amount
+                )
+                if matched is not None:
+                    is_duplicate = True
+                    status_text = "Transfer match"
             if is_duplicate:
                 duplicate_rows.add(index)
             preview_rows.append(
@@ -489,7 +502,7 @@ class CsvImportDialog(QDialog):
                     amount,
                     category,
                     is_duplicate,
-                    self._preview_status(row),
+                    status_text,
                 )
             )
 
@@ -557,12 +570,20 @@ class CsvImportDialog(QDialog):
                     if column == 6:
                         if is_duplicate:
                             item.setForeground(duplicate_foreground)
-                            tooltip = (
-                                "Same memo, date and amount as an existing "
-                                "transaction in this account."
-                            )
-                            if status_text:
-                                tooltip = f"{status_text} · {tooltip}"
+                            if status_text == "Transfer match":
+                                tooltip = (
+                                    "Matches an existing transfer already "
+                                    "recorded in this account. Leave it "
+                                    "unchecked to keep only the transfer, or "
+                                    "tick it to import another copy."
+                                )
+                            else:
+                                tooltip = (
+                                    "Same memo, date and amount as an existing "
+                                    "transaction in this account."
+                                )
+                                if status_text:
+                                    tooltip = f"{status_text} · {tooltip}"
                             item.setToolTip(tooltip)
                         elif status.casefold() == "en proceso":
                             item.setForeground(QColor(C.ORANGE))

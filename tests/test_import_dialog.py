@@ -352,6 +352,44 @@ class ImportDialogTests(unittest.TestCase):
         )
         plain.deleteLater()
 
+    def test_credit_card_payment_matches_an_existing_transfer(self) -> None:
+        bank = self.store.add_account("Bank", "Bank", 1_000.0)
+        card = self.store.add_account("Nu", "Credit card", 0.0)
+        self.store.add_transfer(
+            TransactionDraft(
+                date="2031-01-01",
+                account_id=bank,
+                payee="Transfer",
+                category_id=None,
+                amount=560.0,
+                memo="PAGO INTERBANCARIO AUT 0807593",
+            ),
+            card,
+        )
+        path = self.folder / "payment.csv"
+        path.write_text(
+            "Fecha,Importe,Memo\n"
+            "2031-01-02,-560.00,¡Gracias por tu pago! Abono\n",
+            encoding="utf-8",
+        )
+        dialog = CsvImportDialog(
+            self.store,
+            self.store.accounts(),
+            path,
+            card,
+            credit_card_statement=True,
+        )
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertEqual(
+            dialog.preview.item(0, 6).text(), "Transfer match"
+        )
+        self.assertIn(
+            "existing transfer", dialog.preview.item(0, 6).toolTip()
+        )
+        dialog.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4003,6 +4003,39 @@ class DataStore:
             row.category_color = theme_category_color("", None)
         return row
 
+    def match_credit_card_transfer(
+        self,
+        account_id: int,
+        when: str,
+        amount: float,
+        days: int = 5,
+    ) -> TransactionRow | None:
+        """Find an existing transfer leg matching a card-statement row.
+
+        Statement payments arrive a day or two after the bank transfer, so the
+        match allows a small date window while requiring the exact amount.
+        """
+        try:
+            target = date.fromisoformat(when)
+        except (TypeError, ValueError):
+            return None
+        start = (target - timedelta(days=days)).isoformat()
+        end = (target + timedelta(days=days)).isoformat()
+        rows = self._rows(
+            """
+            SELECT id FROM transactions
+            WHERE account_id=? AND transfer_id IS NOT NULL AND voided=0
+              AND date BETWEEN ? AND ?
+              AND ABS(amount - ?) < 0.01
+            ORDER BY ABS(julianday(date) - julianday(?)), id
+            LIMIT 1
+            """,
+            (account_id, start, end, float(amount), when),
+        )
+        if not rows:
+            return None
+        return self.transaction(int(rows[0]["id"]))
+
     def strip_transactions(self) -> tuple[list[TransactionRow], list[TransactionRow]]:
         """Future-dated and remind-flagged posted transactions for the home strip."""
         today = date.today().isoformat()
