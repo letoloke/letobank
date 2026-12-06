@@ -113,6 +113,12 @@ class CreditCardSignTests(unittest.TestCase):
             self.assertEqual(
                 model.data(model.index(payment, 9)), "$ 60.00"
             )
+            self.assertEqual(
+                ledger.inherit_btn.toolTip(),
+                "Make another one like this, dated today, and let me edit it "
+                "before saving.",
+            )
+            self.assertEqual(ledger.inherit_btn.toolTipDuration(), 1000)
         finally:
             ledger.close()
 

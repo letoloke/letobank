@@ -1339,6 +1339,11 @@ class LedgerWindow(QMainWindow):
             action_layout.addWidget(button)
         self.add_btn.setFixedWidth(58)
         self.inherit_btn.setFixedWidth(72)
+        self.inherit_btn.setToolTip(
+            "Make another one like this, dated today, and let me edit it "
+            "before saving."
+        )
+        self.inherit_btn.setToolTipDuration(1000)
         self.edit_btn.setFixedWidth(58)
         self.delete_btn.setFixedWidth(66)
         self.apply_template_btn.setFixedWidth(128)
