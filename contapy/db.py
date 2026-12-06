@@ -4798,6 +4798,7 @@ class DataStore:
         mapping: dict[str, str] | None = None,
         skip_rows: set[int] | None = None,
         apply_rules: bool = True,
+        invert_credit_card: bool = False,
     ) -> tuple[int, int, int]:
         """Import a CSV, auto-detecting English/Spanish bank header names.
 
@@ -4805,7 +4806,9 @@ class DataStore:
         without one (such as HomeBank bank exports) use ``account_id`` as the
         target account. ``skip_rows`` lets the import dialog leave out rows it
         already marked as duplicates; set ``apply_rules`` to false to import the
-        raw rows without running the automatic assignment rules. Returns
+        raw rows without running the automatic assignment rules.
+        ``invert_credit_card`` turns statement-style credit-card rows (charges
+        positive) into LetoBank's liability signs (charges negative). Returns
         added, unreadable, duplicates.
         """
         plan = read_csv_plan(path)
@@ -4838,6 +4841,14 @@ class DataStore:
                     row_account_id = account_id
                 else:
                     row_account_id = self._ensure_account("Imported")
+                row_account = self.account(row_account_id)
+                credit_card = (
+                    row_account is not None
+                    and row_account.kind == "Credit card"
+                )
+                stored_amount = (
+                    -amount if invert_credit_card and credit_card else amount
+                )
                 payee = plan.value(row, "payee")
                 memo = plan.value(row, "memo")
                 if memo_as_payee and not payee and memo:
@@ -4847,7 +4858,8 @@ class DataStore:
                 if category_name:
                     try:
                         category_id = self.ensure_category(
-                            category_name, "income" if amount > 0 else "expense"
+                            category_name,
+                            "income" if stored_amount > 0 else "expense",
                         )
                     except ValueError:
                         # Unreadable category text should not abort the import;
@@ -4859,7 +4871,7 @@ class DataStore:
                     account_id=row_account_id,
                     payee=payee,
                     category_id=category_id,
-                    amount=amount,
+                    amount=stored_amount,
                     memo=memo,
                     cleared=cleared,
                     reconciled=reconciled,

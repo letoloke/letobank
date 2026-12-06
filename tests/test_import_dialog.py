@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from contapy.db import DataStore
+from contapy.models import TransactionDraft
 from contapy.theme import apply_theme
 from contapy.widgets.import_dialog import CsvImportDialog
 
@@ -310,6 +311,46 @@ class ImportDialogTests(unittest.TestCase):
             "Remind flag", dialog.preview.item(0, 6).toolTip()
         )
         dialog.deleteLater()
+
+    def test_credit_card_statement_signs_match_stored_duplicates(self) -> None:
+        card = self.store.add_account("Nu", "Credit card", 0.0)
+        self.store.add_transaction(
+            TransactionDraft(
+                date="2031-01-01",
+                account_id=card,
+                payee="Test",
+                category_id=None,
+                amount=-100.0,
+                memo="Existing charge",
+            )
+        )
+        path = self.folder / "card.csv"
+        path.write_text(
+            "Fecha,Importe,Memo,Beneficiario\n"
+            "2031-01-01,100.00,Existing charge,Test\n",
+            encoding="utf-8",
+        )
+        dialog = CsvImportDialog(
+            self.store,
+            self.store.accounts(),
+            path,
+            card,
+            credit_card_statement=True,
+        )
+        self.assertTrue(dialog.invert_credit_card())
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        dialog.deleteLater()
+
+        plain = CsvImportDialog(
+            self.store, self.store.accounts(), path, card
+        )
+        self.assertFalse(plain.invert_credit_card())
+        self.assertEqual(
+            plain.preview.item(0, 0).checkState(), Qt.CheckState.Checked
+        )
+        plain.deleteLater()
 
 
 if __name__ == "__main__":

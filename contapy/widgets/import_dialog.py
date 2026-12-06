@@ -79,12 +79,14 @@ class CsvImportDialog(QDialog):
         *,
         display_name: str | None = None,
         source_paths: list[str | Path] | None = None,
+        credit_card_statement: bool = False,
     ):
         super().__init__(parent)
         self.store = store
         self.accounts = accounts
         self.path = Path(path)
         self.display_name = display_name or self.path.name
+        self.credit_card_statement = bool(credit_card_statement)
         self.source_paths = (
             [Path(source) for source in source_paths]
             if source_paths
@@ -383,6 +385,17 @@ class CsvImportDialog(QDialog):
             return None
         return self.account_combo.currentData()
 
+    def _row_is_credit_card(self, row: dict[str, str]) -> bool:
+        account_id = self._row_account_id(row)
+        return any(
+            account.id == account_id and account.kind == "Credit card"
+            for account in self.accounts
+        )
+
+    def invert_credit_card(self) -> bool:
+        """Whether statement-style credit-card signs should be inverted."""
+        return self.credit_card_statement
+
     def _preview_row(self, row: dict[str, str]) -> tuple[str, str, str, float, str] | None:
         parsed_date = parse_date(self.plan.value(row, "date"))
         amount = parse_amount(self.plan.value(row, "amount"))
@@ -456,9 +469,14 @@ class CsvImportDialog(QDialog):
                 continue
             date_text, payee, memo, amount, category = parsed
             account_id = self._row_account_id(row)
+            stored_amount = amount
+            if self.credit_card_statement and self._row_is_credit_card(row):
+                stored_amount = -amount
             is_duplicate = False
             if account_id is not None:
-                key = import_fingerprint(account_id, date_text, amount, memo, payee)
+                key = import_fingerprint(
+                    account_id, date_text, stored_amount, memo, payee
+                )
                 is_duplicate = key in existing
             if is_duplicate:
                 duplicate_rows.add(index)

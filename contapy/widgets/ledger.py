@@ -306,6 +306,13 @@ class LedgerModel(QAbstractTableModel):
         super().__init__(parent)
         self.rows: list[TransactionRow] = []
         self.combined_amount = False
+        self.credit_card = False
+
+    def _display_amount(self, amount: float) -> float:
+        return -amount if self.credit_card else amount
+
+    def _display_balance(self, balance: float) -> float:
+        return -balance if self.credit_card else balance
 
     def set_rows(self, rows: list[TransactionRow]) -> None:
         self.beginResetModel()
@@ -336,10 +343,22 @@ class LedgerModel(QAbstractTableModel):
                     return row.number
                 if col == EXPENSE:
                     if self.combined_amount:
-                        return money(row.amount) if row.amount else ""
-                    return money(row.amount) if row.amount < 0 else ""
+                        return (
+                            money(self._display_amount(row.amount))
+                            if row.amount
+                            else ""
+                        )
+                    return (
+                        money(self._display_amount(row.amount))
+                        if row.amount < 0
+                        else ""
+                    )
                 if col == INCOME:
-                    return money(row.amount) if row.amount > 0 else ""
+                    return (
+                        money(self._display_amount(row.amount))
+                        if row.amount > 0
+                        else ""
+                    )
                 if col == MEMO:
                     return row.memo
                 return ""
@@ -355,12 +374,24 @@ class LedgerModel(QAbstractTableModel):
                 return row.number
             if col == EXPENSE:
                 if self.combined_amount:
-                    return money(row.amount) if row.amount else ""
-                return money(row.amount) if row.amount < 0 else ""
+                    return (
+                        money(self._display_amount(row.amount))
+                        if row.amount
+                        else ""
+                    )
+                return (
+                    money(self._display_amount(row.amount))
+                    if row.amount < 0
+                    else ""
+                )
             if col == INCOME:
-                return money(row.amount) if row.amount > 0 else ""
+                return (
+                    money(self._display_amount(row.amount))
+                    if row.amount > 0
+                    else ""
+                )
             if col == BALANCE:
-                return money(row.balance)
+                return money(self._display_balance(row.balance))
             if col == MEMO:
                 return row.memo
             return ""
@@ -376,6 +407,11 @@ class LedgerModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole:
             if section == EXPENSE and self.combined_amount:
                 return "Amount"
+            if self.credit_card:
+                if section == EXPENSE:
+                    return "Charge"
+                if section == INCOME:
+                    return "Payment"
             return HEADERS[section]
         if role == Qt.ItemDataRole.TextAlignmentRole:
             if section in (EXPENSE, INCOME, BALANCE):
@@ -405,6 +441,9 @@ class LedgerDelegate(QStyledItemDelegate):
         model = index.model()
         row: TransactionRow = model.row_at(index.row())
         col = index.column()
+        credit_card = bool(getattr(model, "credit_card", False))
+        display_amount = -row.amount if credit_card else row.amount
+        display_balance = -row.balance if credit_card else row.balance
         rect = option.rect
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         highlighted = (
@@ -485,7 +524,7 @@ class LedgerDelegate(QStyledItemDelegate):
                     painter,
                     rect,
                     pad,
-                    money(row.amount),
+                    money(display_amount),
                     self._value_font,
                     color,
                     Qt.AlignmentFlag.AlignRight,
@@ -500,7 +539,7 @@ class LedgerDelegate(QStyledItemDelegate):
                     painter,
                     rect,
                     pad,
-                    money(row.amount),
+                    money(display_amount),
                     self._value_font,
                     color,
                     Qt.AlignmentFlag.AlignRight,
@@ -609,7 +648,7 @@ class LedgerDelegate(QStyledItemDelegate):
                     painter,
                     rect,
                     pad,
-                    money(row.amount),
+                    money(display_amount),
                     self._value_font,
                     color,
                     Qt.AlignmentFlag.AlignRight,
@@ -624,7 +663,7 @@ class LedgerDelegate(QStyledItemDelegate):
                     painter,
                     rect,
                     pad,
-                    money(row.amount),
+                    money(display_amount),
                     self._value_font,
                     color,
                     Qt.AlignmentFlag.AlignRight,
@@ -640,7 +679,7 @@ class LedgerDelegate(QStyledItemDelegate):
                 painter,
                 rect,
                 pad,
-                money(row.balance),
+                money(display_balance),
                 self._value_font,
                 color,
                 Qt.AlignmentFlag.AlignRight,
@@ -783,11 +822,14 @@ class LedgerSummary(QWidget):
         selected_sum: float,
         balances: Balance | None,
         total_sum: float,
+        credit_card: bool = False,
     ) -> None:
         parts = [f"<span style='color:{C.MUTED}'>{count} transactions</span>"]
         if selected_count:
             parts.append(f"<span style='color:{C.MUTED}'>{selected_count} selected</span>")
         amount = selected_sum if selected_count else total_sum
+        if credit_card:
+            amount = -amount
         color = C.GREEN if amount > 0 else (C.RED_BAR if amount < 0 else C.TEXT_SOFT)
         parts.append(f"<span style='color:{C.MUTED}'>sum:</span> <span style='color:{color}'>{money(amount)}</span>")
         self.left.setText(" &nbsp;·&nbsp; ".join(parts))
@@ -799,6 +841,8 @@ class LedgerSummary(QWidget):
             "future": balances.future if balances else 0.0,
         }
         for key, value in values.items():
+            if credit_card:
+                value = -value
             label = self.balance_labels[key]
             color = C.GREEN if value > 0.004 else (C.RED_BAR if value < -0.004 else C.TEXT_SOFT)
             label.setText(money(value))
@@ -828,6 +872,9 @@ class LedgerWindow(QMainWindow):
         self.store = store
         self.account_id = account_id
         self.account: Account | None = store.account(account_id)
+        self.credit_card = (
+            self.account is not None and self.account.kind == "Credit card"
+        )
         self.all_rows: list[TransactionRow] = []
         self.balance_snapshot: Balance | None = None
         self._custom_range: tuple[date, date] | None = None
@@ -859,6 +906,14 @@ class LedgerWindow(QMainWindow):
         self._restore_last_transaction()
 
     # ------------------------------------------------------------------ menus
+    def _column_label(self, column: int) -> str:
+        if self.credit_card:
+            if column == EXPENSE:
+                return "Charge"
+            if column == INCOME:
+                return "Payment"
+        return HEADERS[column]
+
     def _action(self, text: str, slot, shortcut: str | None = None) -> QAction:
         action = QAction(text, self)
         if shortcut:
@@ -952,7 +1007,7 @@ class LedgerWindow(QMainWindow):
         view_menu.addSeparator()
         columns_menu = view_menu.addMenu("Columns")
         for column, _key in enumerate(COLUMN_KEYS):
-            action = QAction(HEADERS[column], self)
+            action = QAction(self._column_label(column), self)
             action.setCheckable(True)
             action.setChecked(column in self._visible_columns)
             action.toggled.connect(
@@ -1039,16 +1094,16 @@ class LedgerWindow(QMainWindow):
                 expense.setEnabled(False)
                 expense.setChecked(True)
             if income is not None:
-                income.setText(HEADERS[INCOME])
+                income.setText(self._column_label(INCOME))
                 income.setEnabled(False)
                 income.setChecked(False)
         else:
             if expense is not None:
-                expense.setText(HEADERS[EXPENSE])
+                expense.setText(self._column_label(EXPENSE))
                 expense.setEnabled(True)
                 expense.setChecked(EXPENSE in self._visible_columns)
             if income is not None:
-                income.setText(HEADERS[INCOME])
+                income.setText(self._column_label(INCOME))
                 income.setEnabled(True)
                 income.setChecked(INCOME in self._visible_columns)
         for action in (expense, income):
@@ -1192,6 +1247,7 @@ class LedgerWindow(QMainWindow):
         root.addWidget(self.summary)
 
         self.model = LedgerModel(self)
+        self.model.credit_card = self.credit_card
         self.table = LedgerTable()
         self.table.setModel(self.model)
         self.delegate = LedgerDelegate(self.table)
@@ -1790,6 +1846,7 @@ class LedgerWindow(QMainWindow):
             selected_sum,
             self.balance_snapshot,
             total_sum,
+            self.credit_card,
         )
         self.selected_label.setText(f"{len(selected)} selected")
 
@@ -2589,7 +2646,10 @@ class LedgerWindow(QMainWindow):
         selected = self._selected_rows()
         if not selected:
             return
-        amounts = [f"{row.amount:,.2f}" for row in selected]
+        amounts = [
+            f"{-row.amount if self.credit_card else row.amount:,.2f}"
+            for row in selected
+        ]
         QApplication.clipboard().setText("\n".join(amounts))
         self._log_activity("Copied transaction amount")
         self._show_hint("Amount copied to clipboard")

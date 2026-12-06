@@ -281,6 +281,11 @@ class _AccountCanvas(QWidget):
                 elif row.kind == "group":
                     self.setToolTip("Click to expand or collapse")
                     self.setCursor(Qt.CursorShape.PointingHandCursor)
+                elif row.kind == "grand":
+                    self.setToolTip(
+                        "Net total: assets minus credit-card debt."
+                    )
+                    self.setCursor(Qt.CursorShape.ArrowCursor)
                 else:
                     self.setToolTip("")
                     self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -644,7 +649,9 @@ class AccountsPanel(QWidget):
         for button in (self.footer.edit_btn, self.footer.up_btn, self.footer.down_btn):
             button.setEnabled(has_selection)
 
-    def _values_for(self, account: Account) -> tuple[float, float, float, float]:
+    def _stored_values_for(
+        self, account: Account
+    ) -> tuple[float, float, float, float]:
         balance = self.balances.get(account.id)
         if balance is None:
             return (0.0, 0.0, 0.0, 0.0)
@@ -654,6 +661,12 @@ class AccountsPanel(QWidget):
             balance.today,
             balance.future,
         )
+
+    def _values_for(self, account: Account) -> tuple[float, float, float, float]:
+        values = self._stored_values_for(account)
+        if account.kind == "Credit card":
+            return tuple(-value for value in values)
+        return values
 
     def _rebuild(self) -> None:
         rows: list[AccountRow] = []
@@ -699,7 +712,7 @@ class AccountsPanel(QWidget):
 
         grand = [0.0, 0.0, 0.0, 0.0]
         for account in self.accounts:
-            for i, value in enumerate(self._values_for(account)):
+            for i, value in enumerate(self._stored_values_for(account)):
                 grand[i] += value
         rows.append(AccountRow(kind="grand", name="Grand total", values=tuple(grand)))
 

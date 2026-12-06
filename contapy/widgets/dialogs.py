@@ -820,6 +820,7 @@ class TransactionDialog(QDialog):
         self.account_combo = QComboBox()
         for account in accounts:
             self.account_combo.addItem(account.name, account.id)
+        self.account_combo.currentIndexChanged.connect(self._account_changed)
         root.addWidget(
             self._field_row(
                 "Account",
@@ -994,6 +995,7 @@ class TransactionDialog(QDialog):
             self.date_edit.setFocus()
             self._sync_status_buttons()
         self._sync_split_ui()
+        self._sync_type_labels()
 
     # ------------------------------------------------------------------ pieces
     def _build_type_tabs(self) -> QWidget:
@@ -1198,6 +1200,36 @@ class TransactionDialog(QDialog):
         if index >= 0:
             self.account_combo.setCurrentIndex(index)
 
+    def _selected_credit_card(self) -> bool:
+        account_id = self.account_combo.currentData()
+        return any(
+            account.id == account_id and account.kind == "Credit card"
+            for account in self.accounts
+        )
+
+    def _account_changed(self, _index: int) -> None:
+        if self._loading:
+            return
+        self._sync_type_labels()
+        self._normalize_amount_sign()
+
+    def _sync_type_labels(self) -> None:
+        credit_card = self._selected_credit_card()
+        labels = {
+            "expense": ("Charge", "Alt+E")
+            if credit_card
+            else ("Expense", "Alt+E"),
+            "income": ("Payment", "Alt+I")
+            if credit_card
+            else ("Income", "Alt+I"),
+            "transfer": ("Transfer", "Alt+T"),
+        }
+        for key, (text, shortcut) in labels.items():
+            button = self.type_buttons.get(key)
+            if button is not None:
+                button.setText(text)
+                button.setToolTip(f"{text} ({shortcut})")
+
     def _set_type(self, kind: str, adjust_amount: bool = True) -> None:
         if kind == "transfer" and self._scheduled:
             return
@@ -1232,7 +1264,14 @@ class TransactionDialog(QDialog):
             self.to_account_row.setVisible(False)
             if adjust_amount:
                 value = abs(self.amount_spin.value())
-                self.amount_spin.setValue(-value if kind == "expense" else value)
+                if kind == "expense":
+                    self.amount_spin.setValue(
+                        value if self._selected_credit_card() else -value
+                    )
+                else:
+                    self.amount_spin.setValue(
+                        -value if self._selected_credit_card() else value
+                    )
             self._rebuild_categories(
                 kind, preserve_text=self._loading or previous == kind
             )
@@ -1313,10 +1352,19 @@ class TransactionDialog(QDialog):
         self._sync_split_ui()
 
     def _normalize_amount_sign(self) -> None:
+        credit_card = self._selected_credit_card()
         if self._type == "expense":
-            self.amount_spin.setValue(-abs(self.amount_spin.value()))
+            self.amount_spin.setValue(
+                abs(self.amount_spin.value())
+                if credit_card
+                else -abs(self.amount_spin.value())
+            )
         elif self._type in ("income", "transfer"):
-            self.amount_spin.setValue(abs(self.amount_spin.value()))
+            self.amount_spin.setValue(
+                -abs(self.amount_spin.value())
+                if credit_card and self._type == "income"
+                else abs(self.amount_spin.value())
+            )
 
     def _ensure_transfer_tag(self) -> None:
         if self._type != "transfer":
@@ -1490,7 +1538,9 @@ class TransactionDialog(QDialog):
             if to_index >= 0:
                 self.to_account_combo.setCurrentIndex(to_index)
 
-        self.amount_spin.setValue(draft.amount)
+        self.amount_spin.setValue(
+            -draft.amount if self._selected_credit_card() else draft.amount
+        )
         self.payment_combo.setEditText(draft.payment or "(none)")
         payment_index = self.payment_combo.findText(draft.payment or "(none)")
         if payment_index >= 0:
@@ -1705,6 +1755,7 @@ class AccountDialog(QDialog):
         self.kind_combo = QComboBox()
         for label in KIND_LABELS:
             self.kind_combo.addItem(label, label)
+        self.kind_combo.currentIndexChanged.connect(self._kind_changed)
         form.addRow("Type", self.kind_combo)
 
         self.opening_spin = QDoubleSpinBox()
@@ -1715,11 +1766,14 @@ class AccountDialog(QDialog):
         form.addRow("Opening balance", self.opening_spin)
         root.addLayout(form)
 
-        note = QLabel("Balances are computed from the opening balance plus all transactions.")
-        note.setWordWrap(True)
-        note.setFont(font(12, 400))
-        note.setStyleSheet(f"color:{C.MUTED};")
-        root.addWidget(note)
+        self.note = QLabel(
+            "Balances are computed from the opening balance plus all "
+            "transactions."
+        )
+        self.note.setWordWrap(True)
+        self.note.setFont(font(12, 400))
+        self.note.setStyleSheet(f"color:{C.MUTED};")
+        root.addWidget(self.note)
 
         buttons = QDialogButtonBox()
         cancel = buttons.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
@@ -1740,7 +1794,24 @@ class AccountDialog(QDialog):
             index = self.kind_combo.findData(account.kind)
             if index >= 0:
                 self.kind_combo.setCurrentIndex(index)
-            self.opening_spin.setValue(account.opening)
+            self.opening_spin.setValue(
+                -account.opening
+                if account.kind == "Credit card"
+                else account.opening
+            )
+        self._kind_changed()
+
+    def _kind_changed(self, _index: int | None = None) -> None:
+        if self.kind_combo.currentData() == "Credit card":
+            self.note.setText(
+                "Enter the amount you owe as a positive number. It is stored "
+                "as a liability and shown as debt in the account list."
+            )
+        else:
+            self.note.setText(
+                "Balances are computed from the opening balance plus all "
+                "transactions."
+            )
 
     def _save(self) -> None:
         if not self.name_edit.text().strip():
@@ -1749,10 +1820,14 @@ class AccountDialog(QDialog):
         super().accept()
 
     def values(self) -> tuple[str, str, float]:
+        kind = self.kind_combo.currentData()
+        opening = self.opening_spin.value()
+        if kind == "Credit card":
+            opening = -opening
         return (
             self.name_edit.text().strip(),
-            self.kind_combo.currentData(),
-            self.opening_spin.value(),
+            kind,
+            opening,
         )
 
 

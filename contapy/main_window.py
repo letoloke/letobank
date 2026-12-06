@@ -1339,6 +1339,7 @@ class MainWindow(QMainWindow):
         note: str,
         source_name: str,
         documents: list[Path],
+        credit_card_statement: bool = False,
     ) -> None:
         if len(converted) == 1:
             self._import_csv_path(
@@ -1346,6 +1347,7 @@ class MainWindow(QMainWindow):
                 note=note,
                 source_name=source_name,
                 documents=documents,
+                credit_card_statement=credit_card_statement,
             )
             return
         target = folder / "combined.csv"
@@ -1359,6 +1361,7 @@ class MainWindow(QMainWindow):
             note=note,
             source_name=source_name,
             documents=documents,
+            credit_card_statement=credit_card_statement,
         )
 
     def import_airbnb(self) -> None:
@@ -1547,6 +1550,7 @@ class MainWindow(QMainWindow):
                 note=" · ".join(parts),
                 source_name=self._documents_label(documents, "Nubank"),
                 documents=documents,
+                credit_card_statement=True,
             )
 
     def import_mercadopago(self) -> None:
@@ -1647,6 +1651,7 @@ class MainWindow(QMainWindow):
                 note=" · ".join(parts),
                 source_name=self._documents_label(documents, "Mercado Pago"),
                 documents=documents,
+                credit_card_statement=True,
             )
 
     def _import_csv_path(
@@ -1655,12 +1660,15 @@ class MainWindow(QMainWindow):
         note: str = "",
         source_name: str | None = None,
         documents: list[Path] | None = None,
+        credit_card_statement: bool = False,
     ) -> None:
         options: dict[str, object] = {}
         if source_name is not None:
             options["display_name"] = source_name
         if documents is not None:
             options["source_paths"] = documents
+        if credit_card_statement:
+            options["credit_card_statement"] = True
         try:
             dialog = CsvImportDialog(
                 self.store,
@@ -1697,6 +1705,9 @@ class MainWindow(QMainWindow):
                 mapping=dialog.current_mapping(),
                 skip_rows=dialog.skip_row_indexes(),
                 apply_rules=dialog.apply_rules(),
+                invert_credit_card=getattr(
+                    dialog, "invert_credit_card", lambda: False
+                )(),
             )
         except Exception as exc:  # pragma: no cover - surfaced to the user
             QMessageBox.warning(
