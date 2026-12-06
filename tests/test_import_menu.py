@@ -43,6 +43,7 @@ class ImportMenuTests(unittest.TestCase):
                     "From Airbnb…",
                     "From Booking…",
                     "From Banamex…",
+                    "From Nubank…",
                     "From Mercado Pago…",
                     "Revert Last Import…",
                 ],

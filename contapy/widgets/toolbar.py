@@ -24,6 +24,7 @@ class AppToolbar(QWidget):
     airbnbImportRequested = Signal()
     bookingImportRequested = Signal()
     banamexImportRequested = Signal()
+    nubankImportRequested = Signal()
     mercadoPagoImportRequested = Signal()
     exportRequested = Signal()
     manageAccounts = Signal()
@@ -68,6 +69,7 @@ class AppToolbar(QWidget):
         menu.addAction("From Airbnb…", self.airbnbImportRequested.emit)
         menu.addAction("From Booking…", self.bookingImportRequested.emit)
         menu.addAction("From Banamex…", self.banamexImportRequested.emit)
+        menu.addAction("From Nubank…", self.nubankImportRequested.emit)
         menu.addAction(
             "From Mercado Pago…", self.mercadoPagoImportRequested.emit
         )

@@ -59,6 +59,7 @@ from .mercadopago import (
     transform as transform_mercadopago,
     transform_csv as transform_mercadopago_csv,
 )
+from .nubank import transform as transform_nubank
 from .models import ScheduledItem
 from .activity import ActivityLog, activity_log_path, transaction_detail
 from .money import money
@@ -161,6 +162,7 @@ class MainWindow(QMainWindow):
         self.act_import_airbnb = self._action("From Airbnb…", self.import_airbnb)
         self.act_import_booking = self._action("From Booking…", self.import_booking)
         self.act_import_banamex = self._action("From Banamex…", self.import_banamex)
+        self.act_import_nubank = self._action("From Nubank…", self.import_nubank)
         self.act_import_mercadopago = self._action(
             "From Mercado Pago…", self.import_mercadopago
         )
@@ -172,6 +174,7 @@ class MainWindow(QMainWindow):
         self.import_menu.addAction(self.act_import_airbnb)
         self.import_menu.addAction(self.act_import_booking)
         self.import_menu.addAction(self.act_import_banamex)
+        self.import_menu.addAction(self.act_import_nubank)
         self.import_menu.addAction(self.act_import_mercadopago)
         self.import_menu.addSeparator()
         self.import_menu.addAction(self.act_revert_import)
@@ -445,6 +448,7 @@ class MainWindow(QMainWindow):
         self.toolbar.airbnbImportRequested.connect(self.import_airbnb)
         self.toolbar.bookingImportRequested.connect(self.import_booking)
         self.toolbar.banamexImportRequested.connect(self.import_banamex)
+        self.toolbar.nubankImportRequested.connect(self.import_nubank)
         self.toolbar.mercadoPagoImportRequested.connect(
             self.import_mercadopago
         )
@@ -1477,6 +1481,71 @@ class MainWindow(QMainWindow):
                 folder=root,
                 note=" · ".join(parts),
                 source_name=self._documents_label(documents, "Banamex"),
+                documents=documents,
+            )
+
+    def import_nubank(self) -> None:
+        selected, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Import from Nubank — select one or more credit-card statements",
+            "",
+            "Nubank statements (*.pdf);;All files (*)",
+        )
+        if not selected:
+            return
+        documents = [Path(path) for path in selected]
+        with tempfile.TemporaryDirectory(prefix="contapy-nubank-") as folder:
+            root = Path(folder)
+            converted: list[Path] = []
+            periods: list[str] = []
+            cards: set[str] = set()
+            mismatched: list[str] = []
+            row_count = 0
+            for index, source in enumerate(documents):
+                target = root / f"{index}_{source.stem}_nubank.csv"
+                try:
+                    statement = transform_nubank(source, target)
+                except Exception as exc:  # pragma: no cover - shown to user
+                    QMessageBox.warning(
+                        self,
+                        "Nubank import failed",
+                        f"{source.name}\n\n{exc}",
+                    )
+                    return
+                converted.append(target)
+                row_count += len(statement.transactions)
+                if statement.period:
+                    periods.append(statement.period)
+                if statement.card_last4:
+                    cards.add(statement.card_last4)
+                if statement.totals_match is False:
+                    mismatched.append(
+                        f"{source.name}: transactions total "
+                        f"{statement.net:.2f}, statement total "
+                        f"{statement.expected_net:.2f}"
+                    )
+            if mismatched:
+                QMessageBox.warning(
+                    self,
+                    "Nubank totals differ",
+                    "The parsed transactions do not match the statement "
+                    "totals. Review the preview before importing.\n\n"
+                    + "\n".join(mismatched),
+                )
+            parts = [f"{row_count} credit-card transaction row(s)"]
+            if periods:
+                parts.append(" · ".join(dict.fromkeys(periods)))
+            if cards:
+                parts.append(
+                    "card " + ", ".join("•" + card for card in sorted(cards))
+                )
+            if mismatched:
+                parts.append("totals differ")
+            self._import_transformed_documents(
+                converted,
+                folder=root,
+                note=" · ".join(parts),
+                source_name=self._documents_label(documents, "Nubank"),
                 documents=documents,
             )
 
