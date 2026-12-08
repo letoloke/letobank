@@ -503,6 +503,7 @@ class Template:
     payment_overwrite: bool = False
     tags: str = ""
     tags_overwrite: bool = False
+    tags_mode: str = ""  # "empty", "append" or "overwrite"
     memo: str = ""
     memo_mode: str = "empty"  # "empty", "append" or "overwrite"
     status: str = ""  # "", "none", "cleared", "reconciled", "remind", "flagged", "voided"

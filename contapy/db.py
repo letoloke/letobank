@@ -344,6 +344,7 @@ CREATE TABLE IF NOT EXISTS templates (
     payment_overwrite  INTEGER NOT NULL DEFAULT 0,
     tags               TEXT NOT NULL DEFAULT '',
     tags_overwrite     INTEGER NOT NULL DEFAULT 0,
+    tags_mode          TEXT NOT NULL DEFAULT '',
     memo               TEXT NOT NULL DEFAULT '',
     memo_mode          TEXT NOT NULL DEFAULT 'empty',
     status             TEXT NOT NULL DEFAULT ''
@@ -675,6 +676,16 @@ class DataStore:
             self.conn.execute(
                 "ALTER TABLE templates ADD COLUMN status TEXT NOT NULL DEFAULT ''"
             )
+        if "tags_mode" not in template_columns:
+            self.conn.execute(
+                "ALTER TABLE templates ADD COLUMN tags_mode TEXT NOT NULL "
+                "DEFAULT ''"
+            )
+        self.conn.execute(
+            "UPDATE templates SET tags_mode = CASE "
+            "WHEN tags_overwrite=1 THEN 'overwrite' ELSE 'empty' END "
+            "WHERE tags_mode=''"
+        )
         rule_columns = {
             row[1] for row in self.conn.execute("PRAGMA table_info(rules)")
         }
@@ -4471,6 +4482,10 @@ class DataStore:
             payment_overwrite=bool(row["payment_overwrite"]),
             tags=row["tags"],
             tags_overwrite=bool(row["tags_overwrite"]),
+            tags_mode=str(
+                row["tags_mode"]
+                or ("overwrite" if row["tags_overwrite"] else "empty")
+            ),
             memo=row["memo"],
             memo_mode=row["memo_mode"] or "empty",
             status=row["status"] or "",
@@ -4501,8 +4516,9 @@ class DataStore:
         cur = self.conn.execute(
             "INSERT INTO templates(name, sort_order, payee, payee_overwrite, "
             "category_id, category_set, category_overwrite, payment, "
-            "payment_overwrite, tags, tags_overwrite, memo, memo_mode, status) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "payment_overwrite, tags, tags_overwrite, tags_mode, memo, "
+            "memo_mode, status) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 template.name,
                 order,
@@ -4515,6 +4531,9 @@ class DataStore:
                 1 if template.payment_overwrite else 0,
                 template.tags,
                 1 if template.tags_overwrite else 0,
+                template.tags_mode or (
+                    "overwrite" if template.tags_overwrite else "empty"
+                ),
                 template.memo,
                 template.memo_mode,
                 template.status,
@@ -4527,8 +4546,8 @@ class DataStore:
         self.conn.execute(
             "UPDATE templates SET name=?, payee=?, payee_overwrite=?, "
             "category_id=?, category_set=?, category_overwrite=?, payment=?, "
-            "payment_overwrite=?, tags=?, tags_overwrite=?, memo=?, "
-            "memo_mode=?, status=? WHERE id=?",
+            "payment_overwrite=?, tags=?, tags_overwrite=?, tags_mode=?, "
+            "memo=?, memo_mode=?, status=? WHERE id=?",
             (
                 template.name,
                 template.payee,
@@ -4540,6 +4559,9 @@ class DataStore:
                 1 if template.payment_overwrite else 0,
                 template.tags,
                 1 if template.tags_overwrite else 0,
+                template.tags_mode or (
+                    "overwrite" if template.tags_overwrite else "empty"
+                ),
                 template.memo,
                 template.memo_mode,
                 template.status,
@@ -4551,6 +4573,17 @@ class DataStore:
     def delete_template(self, template_id: int) -> None:
         self.conn.execute("DELETE FROM templates WHERE id=?", (template_id,))
         self.conn.commit()
+
+    @staticmethod
+    def _merge_tags(current: str, extra: str) -> str:
+        parts = current.split()
+        seen = {part.casefold() for part in parts}
+        for part in extra.split():
+            key = part.casefold()
+            if key not in seen:
+                parts.append(part)
+                seen.add(key)
+        return " ".join(parts)
 
     @staticmethod
     def _template_changes(
@@ -4577,9 +4610,19 @@ class DataStore:
         ):
             if str(row["payment"] or "").strip() != values.payment:
                 updates["payment"] = values.payment
-        if values.tags and (values.tags_overwrite or is_empty(row["tags"])):
-            if str(row["tags"] or "").strip() != values.tags:
-                updates["tags"] = values.tags
+        if values.tags:
+            current = str(row["tags"] or "").strip()
+            tag_mode = values.tags_mode or (
+                "overwrite" if values.tags_overwrite else "empty"
+            )
+            if tag_mode == "overwrite":
+                new_tags = values.tags
+            elif tag_mode == "append":
+                new_tags = DataStore._merge_tags(current, values.tags)
+            else:
+                new_tags = values.tags if not current else None
+            if new_tags is not None and str(row["tags"] or "") != new_tags:
+                updates["tags"] = new_tags
         if values.memo:
             current = str(row["memo"] or "").strip()
             if values.memo_mode == "overwrite":

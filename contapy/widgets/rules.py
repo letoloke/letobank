@@ -106,6 +106,7 @@ class _AssignmentFieldsMixin:
         *,
         memo_modes: bool = False,
         show_status: bool = False,
+        tags_modes: bool = False,
     ) -> None:
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
@@ -158,10 +159,26 @@ class _AssignmentFieldsMixin:
         self.tags_combo.set_choices(
             [(tag, tag) for tag in self.store.tags()], select_first=False
         )
-        self.tags_overwrite = _overwrite_check(
-            "Replace the existing tags instead of only filling them."
+        if tags_modes:
+            self.tags_mode_combo = QComboBox()
+            self.tags_mode_combo.addItem("Fill empty", "empty")
+            self.tags_mode_combo.addItem("Append", "append")
+            self.tags_mode_combo.addItem("Overwrite", "overwrite")
+            self.tags_mode_combo.setFont(font(12, 400))
+            self.tags_mode_combo.setFixedWidth(150)
+            self.tags_mode_combo.setToolTip(
+                "Fill only adds tags to transactions with no tags; Append "
+                "adds missing tags; Overwrite replaces the existing tags."
+            )
+            tags_mode_widget = self.tags_mode_combo
+        else:
+            self.tags_overwrite = _overwrite_check(
+                "Replace the existing tags instead of only filling them."
+            )
+            tags_mode_widget = self.tags_overwrite
+        self._assignment_row(
+            grid, 3, "Tags", self.tags_combo, tags_mode_widget
         )
-        self._assignment_row(grid, 3, "Tags", self.tags_combo, self.tags_overwrite)
 
         notes_row = 4
         if show_status:
@@ -682,11 +699,15 @@ class TemplateDialog(_AssignmentFieldsMixin, QDialog):
 
         assignments, assignments_layout = _section(
             "Assignments",
-            "Overwrite forces the value; otherwise a field is only filled when empty.",
+            "Overwrite forces the value; otherwise a field is only filled "
+            "when empty. Tags can fill, append or overwrite.",
             self,
         )
         self._build_assignments(
-            assignments_layout, memo_modes=True, show_status=True
+            assignments_layout,
+            memo_modes=True,
+            show_status=True,
+            tags_modes=True,
         )
         root.addWidget(assignments)
 
@@ -724,7 +745,11 @@ class TemplateDialog(_AssignmentFieldsMixin, QDialog):
         self.payment_combo.setEditText(template.payment)
         self.payment_overwrite.setChecked(template.payment_overwrite)
         self.tags_combo.setEditText(template.tags)
-        self.tags_overwrite.setChecked(template.tags_overwrite)
+        tags_mode = template.tags_mode or (
+            "overwrite" if template.tags_overwrite else "empty"
+        )
+        index = self.tags_mode_combo.findData(tags_mode)
+        self.tags_mode_combo.setCurrentIndex(index if index >= 0 else 0)
         index = self.status_combo.findData(template.status)
         self.status_combo.setCurrentIndex(index if index >= 0 else 0)
         self.memo_edit.setText(template.memo)
@@ -734,6 +759,7 @@ class TemplateDialog(_AssignmentFieldsMixin, QDialog):
     def values(self) -> Template:
         """Build the template from the current form values."""
         category_text = self.category_combo.resolved_text()
+        tags_mode = self.tags_mode_combo.currentData() or "empty"
         return Template(
             id=self.template_model.id if self.template_model is not None else 0,
             name=self.name_edit.text().strip(),
@@ -750,7 +776,8 @@ class TemplateDialog(_AssignmentFieldsMixin, QDialog):
             payment=self.payment_combo.resolved_text(),
             payment_overwrite=self.payment_overwrite.isChecked(),
             tags=self.tags_combo.resolved_text(),
-            tags_overwrite=self.tags_overwrite.isChecked(),
+            tags_overwrite=tags_mode == "overwrite",
+            tags_mode=tags_mode,
             memo=self.memo_edit.text().strip(),
             memo_mode=self.memo_mode.currentData(),
             status=self.status_combo.currentData(),
@@ -1014,7 +1041,14 @@ class TemplatesDialog(QDialog):
         if template.payment:
             parts.append(f"Payment → {template.payment}")
         if template.tags:
-            parts.append(f"Tags → {template.tags}")
+            tags_mode = template.tags_mode or (
+                "overwrite" if template.tags_overwrite else "empty"
+            )
+            suffix = {
+                "append": " (append)",
+                "overwrite": " (overwrite)",
+            }.get(tags_mode, "")
+            parts.append(f"Tags → {template.tags}{suffix}")
         if template.status:
             parts.append(
                 f"Status → "

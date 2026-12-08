@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -774,6 +775,77 @@ class TemplateStoreTests(unittest.TestCase):
             [template.name for template in self.store.templates()], ["Rent"]
         )
 
+    def test_template_tags_mode_round_trip_and_apply(self) -> None:
+        template_id = self.store.add_template(
+            Template(name="Tags", tags="new", tags_mode="append")
+        )
+        loaded = self.store.template(template_id)
+        assert loaded is not None
+        self.assertEqual(loaded.tags_mode, "append")
+        self.assertFalse(loaded.tags_overwrite)
+
+        transaction_id = self.store.add_transaction(
+            self.draft(tags="old")
+        )
+        self.store.apply_template_to_transactions(
+            [transaction_id], loaded
+        )
+        row = self.store.transaction(transaction_id)
+        assert row is not None
+        self.assertEqual(row.tags, "old new")
+
+        loaded.tags_mode = "overwrite"
+        loaded.tags_overwrite = True
+        self.store.update_template(loaded)
+        updated = self.store.template(template_id)
+        assert updated is not None
+        self.assertEqual(updated.tags_mode, "overwrite")
+
+        self.store.apply_template_to_transactions(
+            [transaction_id], updated
+        )
+        row = self.store.transaction(transaction_id)
+        assert row is not None
+        self.assertEqual(row.tags, "new")
+
+    def test_old_templates_get_a_tags_mode_on_migration(self) -> None:
+        path = Path(self.tmp.name) / "old-templates.db"
+        conn = sqlite3.connect(path)
+        conn.execute(
+            "CREATE TABLE templates ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "name TEXT NOT NULL DEFAULT '', "
+            "sort_order INTEGER NOT NULL DEFAULT 0, "
+            "payee TEXT NOT NULL DEFAULT '', "
+            "payee_overwrite INTEGER NOT NULL DEFAULT 0, "
+            "category_id INTEGER, "
+            "category_set INTEGER NOT NULL DEFAULT 0, "
+            "category_overwrite INTEGER NOT NULL DEFAULT 0, "
+            "payment TEXT NOT NULL DEFAULT '', "
+            "payment_overwrite INTEGER NOT NULL DEFAULT 0, "
+            "tags TEXT NOT NULL DEFAULT '', "
+            "tags_overwrite INTEGER NOT NULL DEFAULT 0, "
+            "memo TEXT NOT NULL DEFAULT '', "
+            "memo_mode TEXT NOT NULL DEFAULT 'empty', "
+            "status TEXT NOT NULL DEFAULT '')"
+        )
+        conn.execute(
+            "INSERT INTO templates(name, tags, tags_overwrite) "
+            "VALUES ('Old replace', 'x', 1)"
+        )
+        conn.execute(
+            "INSERT INTO templates(name, tags, tags_overwrite) "
+            "VALUES ('Old fill', 'y', 0)"
+        )
+        conn.commit()
+        conn.close()
+
+        migrated = DataStore(path, seed=False)
+        self.addCleanup(migrated.close)
+        templates = {item.name: item for item in migrated.templates()}
+        self.assertEqual(templates["Old replace"].tags_mode, "overwrite")
+        self.assertEqual(templates["Old fill"].tags_mode, "empty")
+
     def test_only_selected_rows_change_and_overwrite_is_per_field(self) -> None:
         empty = self.store.add_transaction(self.draft())
         filled = self.store.add_transaction(
@@ -978,6 +1050,9 @@ class TemplateDialogTests(unittest.TestCase):
         dialog.category_overwrite.setChecked(False)
         dialog.payment_combo.setEditText("Cash")
         dialog.tags_combo.setEditText("food coffee")
+        dialog.tags_mode_combo.setCurrentIndex(
+            dialog.tags_mode_combo.findData("append")
+        )
         dialog.status_combo.setCurrentIndex(
             dialog.status_combo.findData("reconciled")
         )
@@ -994,6 +1069,8 @@ class TemplateDialogTests(unittest.TestCase):
         self.assertFalse(values.category_overwrite)
         self.assertEqual(values.payment, "Cash")
         self.assertEqual(values.tags, "food coffee")
+        self.assertEqual(values.tags_mode, "append")
+        self.assertFalse(values.tags_overwrite)
         self.assertEqual(values.status, "reconciled")
         self.assertEqual(values.memo, "Imported")
         self.assertEqual(values.memo_mode, "append")
@@ -1013,6 +1090,7 @@ class TemplateDialogTests(unittest.TestCase):
                 category_overwrite=False,
                 payment="Cash",
                 tags="food",
+                tags_mode="append",
                 memo="Imported",
                 memo_mode="append",
                 status="flagged",
@@ -1026,6 +1104,7 @@ class TemplateDialogTests(unittest.TestCase):
         self.assertEqual(values.sort_order, 3)
         self.assertEqual(values.name, "Coffee")
         self.assertEqual(values.category_id, self.category)
+        self.assertEqual(values.tags_mode, "append")
         self.assertEqual(values.memo_mode, "append")
         self.assertEqual(values.status, "flagged")
 
