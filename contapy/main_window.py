@@ -1160,6 +1160,7 @@ class MainWindow(QMainWindow):
             self.activity.path,
             "Markdown files (*.md);;All files (*)",
             default_suffix=".md",
+            key="activity.save",
         )
         if path is None:
             return
@@ -1183,6 +1184,7 @@ class MainWindow(QMainWindow):
             "Open database",
             self.store.path.parent,
             "SQLite databases (*.db *.sqlite *.sqlite3);;All files (*)",
+            key="database.open",
         )
         if path is not None:
             self.load_database(path)
@@ -1194,6 +1196,7 @@ class MainWindow(QMainWindow):
             self.store.path,
             "SQLite databases (*.db *.sqlite *.sqlite3);;All files (*)",
             default_suffix=".db",
+            key="database.save",
         )
         if path is None:
             return
@@ -1307,6 +1310,7 @@ class MainWindow(QMainWindow):
             "Import transactions — select one or more CSV files",
             Path.home(),
             "CSV files (*.csv);;All files (*)",
+            key="import.csv",
         )
         if not paths:
             return
@@ -1378,6 +1382,7 @@ class MainWindow(QMainWindow):
             "Import from Airbnb — select one or more exports",
             Path.home(),
             "Airbnb exports (*.csv);;All files (*)",
+            key="import.airbnb",
         )
         if not documents:
             return
@@ -1417,6 +1422,7 @@ class MainWindow(QMainWindow):
             "Import from Booking — payouts",
             Path.home(),
             "Booking exports (*.csv);;All files (*)",
+            key="import.booking.payouts",
         )
         if booking_source is None:
             return
@@ -1425,6 +1431,7 @@ class MainWindow(QMainWindow):
             "Import from Booking — Sabee reservations",
             Path.home(),
             "Sabee exports (*.csv);;All files (*)",
+            key="import.booking.sabee",
         )
         if sabee_source is None:
             return
@@ -1452,6 +1459,7 @@ class MainWindow(QMainWindow):
             "Import from Banamex — select one or more statements",
             Path.home(),
             "Banamex statements (*.html *.htm);;All files (*)",
+            key="import.banamex",
         )
         if not documents:
             return
@@ -1497,6 +1505,7 @@ class MainWindow(QMainWindow):
             "Import from Nubank — select one or more credit-card statements",
             Path.home(),
             "Nubank statements (*.pdf);;All files (*)",
+            key="import.nubank",
         )
         if not documents:
             return
@@ -1563,6 +1572,7 @@ class MainWindow(QMainWindow):
             Path.home(),
             "Mercado Pago files (*.pdf *.csv);;"
             "PDF statements (*.pdf);;CSV exports (*.csv);;All files (*)",
+            key="import.mercadopago",
         )
         if not documents:
             return
@@ -1859,6 +1869,7 @@ class MainWindow(QMainWindow):
             "contapy-export.csv",
             "CSV files (*.csv)",
             default_suffix=".csv",
+            key="export.csv",
         )
         if path is None:
             return

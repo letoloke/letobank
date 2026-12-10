@@ -10,7 +10,7 @@ from unittest import mock
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from contapy.theme import apply_theme
 from contapy.widgets.startup import StartupDatabaseDialog
@@ -64,10 +64,9 @@ class StartupDatabaseDialogTests(unittest.TestCase):
         dialog = StartupDatabaseDialog(missing, missing)
         self.addCleanup(dialog.deleteLater)
 
-        with mock.patch.object(
-            QFileDialog,
-            "getOpenFileName",
-            return_value=(str(chosen), ""),
+        with mock.patch(
+            "contapy.widgets.startup.choose_file",
+            return_value=chosen,
         ):
             dialog.change_button.click()
 

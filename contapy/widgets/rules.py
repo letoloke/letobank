@@ -1405,6 +1405,7 @@ class RulesDialog(QDialog):
             "Import HomeBank rules",
             Path.home(),
             "HomeBank wallet (*.xhb);;All files (*)",
+            key="import.homebank_rules",
         )
         if path is None:
             return

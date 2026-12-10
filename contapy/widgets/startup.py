@@ -168,7 +168,12 @@ class StartupDatabaseDialog(QDialog):
         start = self._path.parent
         if not start.is_dir():
             start = Path.home()
-        path = choose_file(self, "Choose LetoBank database", start)
+        path = choose_file(
+            self,
+            "Choose LetoBank database",
+            start,
+            key="database.open",
+        )
         if path is not None:
             self._set_path(path)
             self.start_button.setFocus()

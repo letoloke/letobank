@@ -2689,6 +2689,7 @@ class LedgerWindow(QMainWindow):
             "Import transactions",
             Path.home(),
             "CSV files (*.csv);;All files (*)",
+            key="import.csv",
         )
         if path is None:
             return
@@ -2763,6 +2764,7 @@ class LedgerWindow(QMainWindow):
             "contapy-export.csv",
             "CSV files (*.csv)",
             default_suffix=".csv",
+            key="export.csv",
         )
         if path is None:
             return

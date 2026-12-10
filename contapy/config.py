@@ -209,6 +209,135 @@ def remember_file_chooser(
     _write(data, environ)
 
 
+def chooser_locations(
+    environ: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """The last folder used by each named file chooser."""
+    value = _read(environ).get("chooser_locations")
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(key): str(path)
+        for key, path in value.items()
+        if isinstance(key, str)
+        and isinstance(path, str)
+        and key
+        and path
+    }
+
+
+SORT_MODES = ("name", "size", "modified", "created", "type")
+DEFAULT_SORT_MODE = "name"
+DEFAULT_SORT_DESCENDING = False
+
+
+def chooser_sort(
+    key: str, environ: dict[str, str] | None = None
+) -> tuple[str, bool] | None:
+    """The remembered sort mode and direction for one chooser."""
+    if not key:
+        return None
+    value = _read(environ).get("chooser_sorts")
+    if not isinstance(value, dict):
+        return None
+    entry = value.get(key)
+    if not isinstance(entry, dict):
+        return None
+    mode = entry.get("key")
+    descending = entry.get("descending")
+    if mode not in SORT_MODES:
+        return None
+    if not isinstance(descending, bool):
+        descending = DEFAULT_SORT_DESCENDING
+    return mode, descending
+
+
+def remember_chooser_sort(
+    key: str,
+    mode: str,
+    descending: bool,
+    environ: dict[str, str] | None = None,
+) -> None:
+    """Remember the sort mode and direction for one chooser."""
+    key = key.strip()
+    if not key or mode not in SORT_MODES:
+        return
+    data = _read(environ)
+    sorts = data.get("chooser_sorts")
+    if not isinstance(sorts, dict):
+        sorts = {}
+    cleaned: dict[str, dict[str, object]] = {}
+    for old_key, old_value in sorts.items():
+        if not isinstance(old_key, str) or not isinstance(old_value, dict):
+            continue
+        old_mode = old_value.get("key")
+        old_descending = old_value.get("descending")
+        if old_mode in SORT_MODES and isinstance(old_descending, bool):
+            cleaned[old_key] = {
+                "key": old_mode,
+                "descending": old_descending,
+            }
+    cleaned[key] = {"key": mode, "descending": bool(descending)}
+    data["chooser_sorts"] = cleaned
+    _write(data, environ)
+
+
+def last_chooser_location(
+    key: str, environ: dict[str, str] | None = None
+) -> Path | None:
+    """The remembered folder for ``key``, or ``None`` if it is gone."""
+    if not key:
+        return None
+    raw = chooser_locations(environ).get(key)
+    if not raw:
+        return None
+    path = Path(raw).expanduser()
+    try:
+        if path.is_dir():
+            return path
+    except OSError:
+        pass
+    return None
+
+
+def remember_chooser_location(
+    key: str,
+    path: str | Path,
+    environ: dict[str, str] | None = None,
+) -> None:
+    """Remember the folder for one chooser, pruning folders that vanished."""
+    key = key.strip()
+    if not key:
+        return
+    target = Path(path).expanduser()
+    try:
+        if target.is_dir():
+            chosen = target
+        else:
+            chosen = target.parent
+        if not chosen.is_dir():
+            return
+    except OSError:
+        return
+    data = _read(environ)
+    locations = data.get("chooser_locations")
+    if not isinstance(locations, dict):
+        locations = {}
+    cleaned: dict[str, str] = {}
+    for old_key, old_value in locations.items():
+        if not isinstance(old_key, str) or not isinstance(old_value, str):
+            continue
+        old_path = Path(old_value).expanduser()
+        try:
+            if old_path.is_dir():
+                cleaned[old_key] = old_value
+        except OSError:
+            continue
+    cleaned[key] = str(chosen)
+    data["chooser_locations"] = cleaned
+    _write(data, environ)
+
+
 def ledger_status_choice(environ: dict[str, str] | None = None) -> str:
     """The status filter applied when an account ledger opens."""
     value = _read(environ).get("ledger_status")

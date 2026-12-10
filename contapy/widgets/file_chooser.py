@@ -62,6 +62,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..config import (
+    chooser_sort,
+    last_chooser_location,
+    remember_chooser_location,
+    remember_chooser_sort,
+)
 from ..omarchy import mix
 from ..search_text import fold_search
 from ..theme import C, radius, terminal_theme
@@ -237,6 +243,7 @@ class FileEntry:
     is_dir: bool
     size: int
     modified: float
+    created: float
     hidden: bool
     kind: str
     suffix: str
@@ -247,11 +254,14 @@ def _entry_from_path(path: Path) -> FileEntry:
     is_dir = False
     size = 0
     modified = 0.0
+    created = 0.0
     try:
         stat_result = path.stat()
         is_dir = path.is_dir()
         size = 0 if is_dir else int(stat_result.st_size)
         modified = float(stat_result.st_mtime)
+        birth = getattr(stat_result, "st_birthtime", 0)
+        created = float(birth or stat_result.st_ctime)
     except OSError:
         is_dir = path.is_dir()
     return FileEntry(
@@ -260,6 +270,7 @@ def _entry_from_path(path: Path) -> FileEntry:
         is_dir=is_dir,
         size=size,
         modified=modified,
+        created=created,
         hidden=name.startswith("."),
         kind=_kind_for(path, is_dir),
         suffix=path.suffix.lower(),
@@ -500,8 +511,12 @@ class FileRowDelegate(QStyledItemDelegate):
     def __init__(self, parent=None, multiple: bool = False):
         super().__init__(parent)
         self.multiple = multiple
+        self.sort_key = "modified"
         self.name_font = _mono_font(12, 500)
         self.meta_font = _mono_font(10, 400)
+
+    def set_sort_key(self, sort_key: str) -> None:
+        self.sort_key = sort_key
 
     def paint(  # noqa: N802
         self,
@@ -604,20 +619,35 @@ class FileRowDelegate(QStyledItemDelegate):
                 "—" if entry.is_dir else _format_size(entry.size),
             )
         if show_modified:
+            if self.sort_key == "created":
+                meta_text = _format_modified(entry.created)
+            elif self.sort_key == "type":
+                meta_text = _kind_label(entry)
+            else:
+                meta_text = _format_modified(entry.modified)
+            meta_text = painter.fontMetrics().elidedText(
+                meta_text,
+                Qt.TextElideMode.ElideRight,
+                int(modified_width),
+            )
             modified_rect = QRectF(
                 right_start + size_width + (8 if show_size else 0),
                 rect.top(),
                 modified_width,
                 rect.height(),
             )
-            painter.setPen(QPen(QColor(C.SELECTION_TEXT if selected else C.MUTED_DARK)))
+            painter.setPen(
+                QPen(
+                    QColor(C.SELECTION_TEXT if selected else C.MUTED_DARK)
+                )
+            )
             painter.drawText(
                 modified_rect,
                 int(
                     Qt.AlignmentFlag.AlignRight
                     | Qt.AlignmentFlag.AlignVCenter
                 ),
-                _format_modified(entry.modified),
+                meta_text,
             )
         if terminal_theme():
             painter.setPen(QPen(QColor(C.BORDER_SOFT)))
@@ -1303,7 +1333,7 @@ class PreviewPane(QWidget):
         return text.strip()
 
 class MetadataPane(QWidget):
-    FIELDS = ("Name", "Type", "Size", "Modified", "Path")
+    FIELDS = ("Name", "Type", "Size", "Created", "Modified", "Path")
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1340,6 +1370,7 @@ class MetadataPane(QWidget):
             self.values["Name"].setText(current_dir.name or str(current_dir))
             self.values["Type"].setText("Folder")
             self.values["Size"].setText("—")
+            self.values["Created"].setText("—")
             self.values["Modified"].setText("—")
             self.values["Path"].setText(str(current_dir))
             return
@@ -1348,6 +1379,7 @@ class MetadataPane(QWidget):
         self.values["Size"].setText(
             "—" if target.is_dir else _format_size(target.size)
         )
+        self.values["Created"].setText(_format_modified(target.created))
         self.values["Modified"].setText(_format_modified(target.modified))
         self.values["Path"].setText(str(target.path))
 
@@ -1366,6 +1398,7 @@ class FileChooserDialog(QDialog):
         save: bool = False,
         suggested_name: str = "",
         default_suffix: str = "",
+        key: str = "",
     ):
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -1377,9 +1410,14 @@ class FileChooserDialog(QDialog):
         self._save = save
         self._default_suffix = default_suffix
         self._suggested_name = suggested_name
+        self._key = key.strip()
         self._show_hidden = False
         self._sort_key = "name"
         self._sort_desc = False
+        if self._key:
+            remembered_sort = chooser_sort(self._key)
+            if remembered_sort is not None:
+                self._sort_key, self._sort_desc = remembered_sort
         self._entries: list[FileEntry] = []
         self._visible: list[FileEntry] = []
         self._checked: set[Path] = set()
@@ -1388,6 +1426,11 @@ class FileChooserDialog(QDialog):
         self._filters = _parse_filters(filters)
 
         start_path = Path(start).expanduser()
+        remembered = (
+            last_chooser_location(self._key) if self._key else None
+        )
+        if remembered is not None:
+            start_path = remembered
         initial_file: Path | None = None
         if save:
             suggested = Path(suggested_name).expanduser()
@@ -1473,10 +1516,15 @@ class FileChooserDialog(QDialog):
         self.sort_combo.addItem("Name", "name")
         self.sort_combo.addItem("Size", "size")
         self.sort_combo.addItem("Modified", "modified")
+        self.sort_combo.addItem("Created", "created")
+        self.sort_combo.addItem("Type", "type")
+        sort_index = self.sort_combo.findData(self._sort_key)
+        if sort_index >= 0:
+            self.sort_combo.setCurrentIndex(sort_index)
         self.sort_combo.setMinimumWidth(96)
         search_row.addWidget(self.sort_combo)
         self.sort_order_button = QToolButton(self.browser_panel.body)
-        self.sort_order_button.setText("↑")
+        self.sort_order_button.setText("↓" if self._sort_desc else "↑")
         self.sort_order_button.setToolTip("Toggle sort order")
         self.sort_order_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.sort_order_button.setFont(_mono_font(11, 600))
@@ -1491,7 +1539,9 @@ class FileChooserDialog(QDialog):
         self.model = FileListModel(self)
         self.table = FileTableView(self.browser_panel.body)
         self.table.setModel(self.model)
-        self.table.setItemDelegate(FileRowDelegate(self.table, self._multiple))
+        self.row_delegate = FileRowDelegate(self.table, self._multiple)
+        self.row_delegate.set_sort_key(self._sort_key)
+        self.table.setItemDelegate(self.row_delegate)
         self.table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Stretch
         )
@@ -1521,7 +1571,7 @@ class FileChooserDialog(QDialog):
         self.metadata_panel = TuiPanel("Metadata", C.INFO, self)
         self.metadata = MetadataPane(self.metadata_panel.body)
         self.metadata_panel.body_layout.addWidget(self.metadata)
-        self.metadata_panel.setFixedHeight(188)
+        self.metadata_panel.setFixedHeight(210)
         right.addWidget(self.metadata_panel, 0)
         right_wrap = QWidget(self)
         right_wrap.setLayout(right)
@@ -1769,6 +1819,15 @@ class FileChooserDialog(QDialog):
             files.sort(
                 key=lambda entry: entry.modified, reverse=self._sort_desc
             )
+        elif self._sort_key == "created":
+            files.sort(
+                key=lambda entry: entry.created, reverse=self._sort_desc
+            )
+        elif self._sort_key == "type":
+            files.sort(
+                key=lambda entry: (entry.kind, _natural_key(entry.name)),
+                reverse=self._sort_desc,
+            )
         else:
             files.sort(
                 key=lambda entry: _natural_key(entry.name),
@@ -1917,12 +1976,25 @@ class FileChooserDialog(QDialog):
 
     def _sort_changed(self) -> None:
         self._sort_key = self.sort_combo.currentData() or "name"
+        self._remember_sort()
+        self.row_delegate.set_sort_key(self._sort_key)
         self._rebuild_visible()
 
     def _toggle_sort_order(self) -> None:
         self._sort_desc = not self._sort_desc
         self.sort_order_button.setText("↓" if self._sort_desc else "↑")
+        self._remember_sort()
         self._rebuild_visible()
+
+    def _remember_sort(self) -> None:
+        if not self._key:
+            return
+        try:
+            remember_chooser_sort(
+                self._key, self._sort_key, self._sort_desc
+            )
+        except OSError:
+            pass
 
     def _update_footer(self) -> None:
         total = len(self._visible)
@@ -1973,6 +2045,14 @@ class FileChooserDialog(QDialog):
             f"color:{color or C.MUTED};"
         )
 
+    def _remember_target(self, path: Path) -> None:
+        if not self._key:
+            return
+        try:
+            remember_chooser_location(self._key, path)
+        except OSError:
+            pass
+
     # ------------------------------------------------------------ accept
     def accept(self) -> None:  # noqa: N802
         if self.result_paths:
@@ -1987,6 +2067,7 @@ class FileChooserDialog(QDialog):
         ]
         if self._multiple and checked:
             self.result_paths = checked
+            self._remember_target(checked[0])
             super().accept()
             return
         entry = self._current_entry()
@@ -1997,6 +2078,7 @@ class FileChooserDialog(QDialog):
             self.navigate(entry.path)
             return
         self.result_paths = [entry.path]
+        self._remember_target(entry.path)
         super().accept()
 
     def _accept_save(self) -> None:
@@ -2027,6 +2109,7 @@ class FileChooserDialog(QDialog):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         self.result_paths = [target]
+        self._remember_target(target)
         super().accept()
 
     def _cancel(self) -> None:
@@ -2071,6 +2154,7 @@ def choose_paths(
     save: bool = False,
     suggested_name: str = "",
     default_suffix: str = "",
+    key: str = "",
 ) -> list[Path]:
     """Run the LetoBank file chooser and return the selected paths."""
     dialog = FileChooserDialog(
@@ -2082,6 +2166,7 @@ def choose_paths(
         save=save,
         suggested_name=suggested_name,
         default_suffix=default_suffix,
+        key=key,
     )
     if dialog.exec() == QDialog.DialogCode.Accepted:
         return dialog.result_paths

@@ -12,6 +12,12 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from contapy.config import (
+    chooser_sort,
+    last_chooser_location,
+    remember_chooser_location,
+    remember_chooser_sort,
+)
 from contapy.theme import apply_theme
 from contapy.widgets.file_chooser import (
     FileChooserDialog,
@@ -176,6 +182,72 @@ class FileChooserTests(unittest.TestCase):
             instance.result_paths = chosen
             self.assertEqual(
                 choose_paths(None, "Choose", self.folder), chosen
+            )
+
+    def test_chooser_remembers_the_last_location_per_key(self) -> None:
+        config_home = self.folder / "config-home"
+        config_home.mkdir()
+        mercado = self.folder / "mercado"
+        mercado.mkdir()
+        (mercado / "one.csv").write_text("x\n", encoding="utf-8")
+        airbnb = self.folder / "airbnb"
+        airbnb.mkdir()
+        (airbnb / "two.csv").write_text("x\n", encoding="utf-8")
+
+        with mock.patch.dict(
+            os.environ, {"XDG_CONFIG_HOME": str(config_home)}
+        ):
+            remember_chooser_location("import.mercadopago", mercado)
+            remember_chooser_location("import.airbnb", airbnb)
+            dialog = FileChooserDialog(
+                None,
+                title="Choose",
+                start=Path.home(),
+                filters="All files (*)",
+                key="import.mercadopago",
+            )
+            self.addCleanup(dialog.deleteLater)
+
+            self.assertEqual(dialog.current_dir, mercado.resolve())
+            self.assertIn(
+                "one.csv", [entry.name for entry in dialog._visible]
+            )
+            dialog.table.move_to(self.row_for(dialog, "one.csv"))
+            dialog.accept()
+            self.assertEqual(
+                last_chooser_location("import.mercadopago"), mercado
+            )
+            self.assertEqual(
+                last_chooser_location("import.airbnb"), airbnb
+            )
+
+    def test_chooser_remembers_sort_per_key(self) -> None:
+        config_home = self.folder / "config-home-sort"
+        config_home.mkdir()
+        with mock.patch.dict(
+            os.environ, {"XDG_CONFIG_HOME": str(config_home)}
+        ):
+            remember_chooser_sort("import.mercadopago", "created", True)
+            dialog = FileChooserDialog(
+                None,
+                title="Choose",
+                start=self.folder,
+                filters="All files (*)",
+                key="import.mercadopago",
+            )
+            self.addCleanup(dialog.deleteLater)
+
+            self.assertEqual(dialog._sort_key, "created")
+            self.assertTrue(dialog._sort_desc)
+            self.assertEqual(dialog.sort_combo.currentData(), "created")
+            self.assertEqual(dialog.sort_order_button.text(), "↓")
+
+            dialog.sort_combo.setCurrentIndex(
+                dialog.sort_combo.findData("size")
+            )
+            dialog._toggle_sort_order()
+            self.assertEqual(
+                chooser_sort("import.mercadopago"), ("size", False)
             )
 
     def test_parse_filters_keeps_all_files_last(self) -> None:

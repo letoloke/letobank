@@ -2683,6 +2683,7 @@ class PreferencesDialog(QDialog):
             default,
             "Zip archives (*.zip)",
             default_suffix=".zip",
+            key="backup.setup",
         )
         if path is None:
             return

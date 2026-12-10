@@ -222,6 +222,7 @@ class ChartCard(QWidget):
             f"{suggested}.png",
             "PNG image (*.png)",
             default_suffix=".png",
+            key="chart.save",
         )
         if path:
             pixmap = self.content.grab()

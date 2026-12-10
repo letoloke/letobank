@@ -13,7 +13,11 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QEventLoop, QObject, QTimer, QUrl, Slot
 from PySide6.QtWidgets import QFileDialog, QWidget
 
-from .config import file_chooser_choice
+from .config import (
+    file_chooser_choice,
+    last_chooser_location,
+    remember_chooser_location,
+)
 
 PORTAL_SERVICE = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
@@ -40,6 +44,23 @@ def _should_use_portal() -> bool:
     return "offscreen" not in platform
 
 
+def _with_remembered_location(key: str, start: Path) -> Path:
+    """Prefer the last folder used by this chooser."""
+    if not key:
+        return start
+    remembered = last_chooser_location(key)
+    return remembered if remembered is not None else start
+
+
+def _remember_choice(key: str, path: Path) -> None:
+    if not key:
+        return
+    try:
+        remember_chooser_location(key, path)
+    except OSError:
+        pass
+
+
 def _letobank_choose(
     parent: QWidget | None,
     title: str,
@@ -50,6 +71,7 @@ def _letobank_choose(
     filters: str = "All files (*)",
     suggested_name: str = "",
     default_suffix: str = "",
+    key: str = "",
 ) -> list[Path]:
     from .widgets.file_chooser import choose_paths
 
@@ -62,6 +84,7 @@ def _letobank_choose(
         save=save,
         suggested_name=suggested_name,
         default_suffix=default_suffix,
+        key=key,
     )
 
 
@@ -187,24 +210,32 @@ def choose_file(
     title: str,
     start: str | Path,
     filters: str = "All files (*)",
+    *,
+    key: str = "",
 ) -> Path | None:
     """Open one file with the configured chooser."""
     start_path = Path(start).expanduser()
     if _should_use_letobank():
         paths = _letobank_choose(
-            parent, title, start_path, filters=filters
+            parent, title, start_path, filters=filters, key=key
         )
         return paths[0] if paths else None
+    start_path = _with_remembered_location(key, start_path)
     if _should_use_portal():
         try:
             paths = _portal_choose(parent, title, start_path)
+            if paths:
+                _remember_choice(key, paths[0])
             return paths[0] if paths else None
         except _PortalUnavailable:
             pass
     path, _ = QFileDialog.getOpenFileName(
         parent, title, str(start_path), filters
     )
-    return Path(path) if path else None
+    if path:
+        _remember_choice(key, Path(path))
+        return Path(path)
+    return None
 
 
 def choose_files(
@@ -212,6 +243,8 @@ def choose_files(
     title: str,
     start: str | Path,
     filters: str = "All files (*)",
+    *,
+    key: str = "",
 ) -> list[Path]:
     """Open one or more files with the configured chooser."""
     start_path = Path(start).expanduser()
@@ -222,18 +255,26 @@ def choose_files(
             start_path,
             filters=filters,
             multiple=True,
+            key=key,
         )
+    start_path = _with_remembered_location(key, start_path)
     if _should_use_portal():
         try:
-            return _portal_choose(
+            paths = _portal_choose(
                 parent, title, start_path, multiple=True
             )
+            if paths:
+                _remember_choice(key, paths[0])
+            return paths
         except _PortalUnavailable:
             pass
     paths, _ = QFileDialog.getOpenFileNames(
         parent, title, str(start_path), filters
     )
-    return [Path(path) for path in paths]
+    result = [Path(path) for path in paths]
+    if result:
+        _remember_choice(key, result[0])
+    return result
 
 
 def save_file(
@@ -242,6 +283,8 @@ def save_file(
     suggested: str | Path,
     filters: str = "All files (*)",
     default_suffix: str = "",
+    *,
+    key: str = "",
 ) -> Path | None:
     """Choose a save path with the configured chooser."""
     suggested_path = Path(suggested).expanduser()
@@ -262,6 +305,7 @@ def save_file(
             save=True,
             suggested_name=suggested_path.name,
             default_suffix=default_suffix,
+            key=key,
         )
         if not paths:
             return None
@@ -269,6 +313,7 @@ def save_file(
         if default_suffix and not target.suffix:
             target = target.with_name(target.name + default_suffix)
         return target
+    start = _with_remembered_location(key, start)
     if _should_use_portal():
         try:
             paths = _portal_choose(
@@ -286,6 +331,7 @@ def save_file(
             target = paths[0]
             if default_suffix and not target.suffix:
                 target = target.with_name(target.name + default_suffix)
+            _remember_choice(key, target)
             return target
     initial = (
         str(suggested_path)
@@ -298,4 +344,5 @@ def save_file(
     target = Path(path)
     if default_suffix and not target.suffix:
         target = target.with_name(target.name + default_suffix)
+    _remember_choice(key, target)
     return target

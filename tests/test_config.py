@@ -23,11 +23,16 @@ from contapy.config import (
     apply_theme_snapshot,
     category_color_overrides,
     chart_style_choice,
+    chooser_locations,
+    chooser_sort,
     config_path,
     custom_themes,
     date_format_choice,
     delete_custom_theme,
     file_chooser_choice,
+    last_chooser_location,
+    remember_chooser_location,
+    remember_chooser_sort,
     font_family_choice,
     font_weight_choice,
     font_weights_choice,
@@ -339,6 +344,75 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(file_chooser_choice(self.env), "portal")
         remember_file_chooser("bogus", self.env)
         self.assertEqual(file_chooser_choice(self.env), DEFAULT_FILE_CHOOSER)
+
+    def test_chooser_locations_are_remembered_per_key(self) -> None:
+        mercado = self.root / "imports" / "mercado"
+        mercado.mkdir(parents=True)
+        airbnb = self.root / "imports" / "airbnb"
+        airbnb.mkdir(parents=True)
+
+        self.assertIsNone(
+            last_chooser_location("import.mercadopago", self.env)
+        )
+        remember_chooser_location("import.mercadopago", mercado, self.env)
+        remember_chooser_location(
+            "import.airbnb", airbnb / "export.csv", self.env
+        )
+
+        self.assertEqual(
+            last_chooser_location("import.mercadopago", self.env),
+            mercado,
+        )
+        self.assertEqual(
+            last_chooser_location("import.airbnb", self.env), airbnb
+        )
+        self.assertIsNone(
+            last_chooser_location("import.banamex", self.env)
+        )
+        self.assertEqual(
+            chooser_locations(self.env)["import.mercadopago"],
+            str(mercado),
+        )
+
+    def test_chooser_locations_prune_missing_folders(self) -> None:
+        gone = self.root / "gone"
+        gone.mkdir()
+        keep = self.root / "keep"
+        keep.mkdir()
+        remember_chooser_location("gone", gone, self.env)
+        gone.rmdir()
+        remember_chooser_location("keep", keep, self.env)
+
+        self.assertIsNone(last_chooser_location("gone", self.env))
+        self.assertEqual(last_chooser_location("keep", self.env), keep)
+
+    def test_chooser_location_ignores_an_empty_key(self) -> None:
+        keep = self.root / "keep"
+        keep.mkdir()
+        remember_chooser_location("", keep, self.env)
+        self.assertEqual(chooser_locations(self.env), {})
+
+    def test_chooser_sorts_are_remembered_per_key(self) -> None:
+        self.assertIsNone(chooser_sort("import.mercadopago", self.env))
+        remember_chooser_sort(
+            "import.mercadopago", "created", True, self.env
+        )
+        remember_chooser_sort("import.airbnb", "size", False, self.env)
+
+        self.assertEqual(
+            chooser_sort("import.mercadopago", self.env),
+            ("created", True),
+        )
+        self.assertEqual(
+            chooser_sort("import.airbnb", self.env), ("size", False)
+        )
+        self.assertIsNone(chooser_sort("import.banamex", self.env))
+
+    def test_chooser_sort_ignores_invalid_values(self) -> None:
+        remember_chooser_sort("import.csv", "sideways", True, self.env)
+        self.assertIsNone(chooser_sort("import.csv", self.env))
+        remember_chooser_sort("", "name", False, self.env)
+        self.assertIsNone(chooser_sort("", self.env))
 
     def test_invalid_saved_date_format_falls_back_to_default(self) -> None:
         config = config_path(self.env)

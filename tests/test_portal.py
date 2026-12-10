@@ -55,6 +55,56 @@ class FileChooserDispatchTests(unittest.TestCase):
             )
             chooser.assert_called_once()
 
+    def test_choose_file_passes_the_location_key_to_letobank(self) -> None:
+        chosen = Path("/tmp/chosen.csv")
+        with mock.patch(
+            "contapy.portal._should_use_letobank", return_value=True
+        ), mock.patch(
+            "contapy.portal._letobank_choose", return_value=[chosen]
+        ) as chooser:
+            choose_file(
+                None,
+                "Choose",
+                Path.home(),
+                key="import.mercadopago",
+            )
+            self.assertEqual(
+                chooser.call_args.kwargs["key"], "import.mercadopago"
+            )
+
+    def test_qt_fallback_uses_and_remembers_the_chooser_location(
+        self,
+    ) -> None:
+        remembered = Path("/tmp/remembered")
+        chosen = "/tmp/remembered/one.csv"
+        with mock.patch(
+            "contapy.portal._should_use_letobank", return_value=False
+        ), mock.patch(
+            "contapy.portal._should_use_portal", return_value=False
+        ), mock.patch(
+            "contapy.portal.last_chooser_location",
+            return_value=remembered,
+        ) as last, mock.patch(
+            "contapy.portal.remember_chooser_location"
+        ) as remember, mock.patch(
+            "contapy.portal.QFileDialog.getOpenFileName",
+            return_value=(chosen, ""),
+        ) as qt:
+            self.assertEqual(
+                choose_file(
+                    None,
+                    "Choose",
+                    Path.home(),
+                    key="import.mercadopago",
+                ),
+                Path(chosen),
+            )
+            last.assert_called_once_with("import.mercadopago")
+            self.assertEqual(qt.call_args.args[2], str(remembered))
+            remember.assert_called_once_with(
+                "import.mercadopago", Path(chosen)
+            )
+
     def test_choose_file_uses_the_portal_when_available(self) -> None:
         chosen = Path("/tmp/chosen.db")
         with mock.patch(

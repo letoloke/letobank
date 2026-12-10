@@ -1586,6 +1586,7 @@ class LoansDialog(QDialog):
             "Import Mercado Pago loan contract",
             Path.home(),
             "PDF files (*.pdf);;All files (*)",
+            key="import.loan_contract",
         )
         if path is None:
             return
