@@ -307,8 +307,9 @@ def matching_subset_ids(
 ) -> MatchingSubsets:
     """Find subsets of transactions whose amounts sum to the target amount.
 
-    Candidates must be within ``window_days`` of the target date, inclusive.
-    The search is read-only and returns the union of every matching subset.
+    Candidates must be on or before the target date and no more than
+    ``window_days`` earlier, inclusive. The search is read-only and returns
+    the union of every matching subset.
     """
     target = next((row for row in rows if row.id == target_id), None)
     if target is None:
@@ -326,13 +327,13 @@ def matching_subset_ids(
             row_day = date.fromisoformat(row.date)
         except (TypeError, ValueError):
             continue
-        distance = abs((row_day - target_day).days)
-        if distance > window_days:
+        days_before = (target_day - row_day).days
+        if days_before < 0 or days_before > window_days:
             continue
         amount = int(round(row.amount * 100))
         if amount == 0:
             continue
-        candidates.append((amount, row.id, distance))
+        candidates.append((amount, row.id, days_before))
     candidates.sort(key=lambda item: (-abs(item[0]), item[2], item[1]))
     amounts = [item[0] for item in candidates]
     ids = [item[1] for item in candidates]
@@ -1985,7 +1986,7 @@ class LedgerWindow(QMainWindow):
             )
             hint = (
                 f"{len(result.ids)} matching {transactions} in "
-                f"{result.subset_count} {subsets} · ±7 days · read-only"
+                f"{result.subset_count} {subsets} · 7 days before · read-only"
             )
             if result.truncated:
                 hint += " · search truncated"
@@ -1995,7 +1996,9 @@ class LedgerWindow(QMainWindow):
                 f"{200 if terminal_theme() else 600};"
             )
         else:
-            self.keyboard_hint.setText("No exact subset within ±7 days")
+            self.keyboard_hint.setText(
+                "No exact subset in the 7 days before"
+            )
             self.keyboard_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
 
     def _refresh_highlight(self) -> None:

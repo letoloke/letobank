@@ -1720,15 +1720,15 @@ class MatchingSubsetTests(unittest.TestCase):
         item.date = day
         return item
 
-    def test_finds_every_subset_within_the_window(self) -> None:
+    def test_finds_every_subset_in_the_seven_days_before(self) -> None:
         rows = [
             self.dated(1, -1_000, "2026-02-14"),
             self.dated(2, -400, "2026-02-10"),
-            self.dated(3, -600, "2026-02-17"),
+            self.dated(3, -600, "2026-02-11"),
             self.dated(4, -1_000, "2026-02-14"),
-            self.dated(5, -300, "2026-02-20"),
-            self.dated(6, -700, "2026-02-08"),
-            self.dated(7, -1_000, "2026-02-22"),
+            self.dated(5, -300, "2026-02-08"),
+            self.dated(6, -700, "2026-02-07"),
+            self.dated(7, -1_000, "2026-02-15"),
         ]
         result = matching_subset_ids(rows, 1)
 
@@ -1736,24 +1736,25 @@ class MatchingSubsetTests(unittest.TestCase):
         self.assertEqual(result.subset_count, 3)
         self.assertFalse(result.truncated)
 
-    def test_window_is_inclusive_at_seven_days(self) -> None:
+    def test_window_includes_the_target_and_seven_days_before(self) -> None:
         rows = [
             self.dated(1, -1_000, "2026-02-14"),
             self.dated(2, -1_000, "2026-02-07"),
             self.dated(3, -1_000, "2026-02-21"),
-            self.dated(4, -1_000, "2026-02-06"),
-            self.dated(5, -1_000, "2026-02-22"),
+            self.dated(4, -1_000, "2026-02-14"),
+            self.dated(5, -1_000, "2026-02-06"),
+            self.dated(6, -1_000, "2026-02-22"),
         ]
         result = matching_subset_ids(rows, 1)
 
-        self.assertEqual(result.ids, frozenset({2, 3}))
+        self.assertEqual(result.ids, frozenset({2, 4}))
         self.assertEqual(result.subset_count, 2)
 
     def test_returns_nothing_when_no_subset_matches(self) -> None:
         rows = [
             self.dated(1, -1_000, "2026-02-14"),
             self.dated(2, -400, "2026-02-12"),
-            self.dated(3, -599.99, "2026-02-16"),
+            self.dated(3, -599.99, "2026-02-10"),
         ]
         result = matching_subset_ids(rows, 1)
 

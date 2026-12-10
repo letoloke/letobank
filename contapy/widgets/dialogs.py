@@ -4778,7 +4778,7 @@ SHORTCUT_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
             ),
             (
                 "Alt+H",
-                "Highlight read-only subsets matching the selected row within ±7 days",
+                "Highlight read-only subsets matching the selected row in the 7 days before it",
             ),
             ("Ctrl+W / Esc", "Close the ledger"),
         ],
