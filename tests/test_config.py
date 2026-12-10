@@ -25,6 +25,7 @@ from contapy.config import (
     chart_style_choice,
     chooser_locations,
     chooser_sort,
+    config_backup_dir,
     config_path,
     custom_themes,
     date_format_choice,
@@ -46,6 +47,7 @@ from contapy.config import (
     remember_category_colors,
     remember_chart_style,
     remember_custom_theme,
+    remember_config_backup_dir,
     remember_database,
     remember_date_format,
     remember_file_chooser,
@@ -391,6 +393,15 @@ class ConfigTests(unittest.TestCase):
         keep.mkdir()
         remember_chooser_location("", keep, self.env)
         self.assertEqual(chooser_locations(self.env), {})
+
+    def test_config_backup_dir_round_trip_and_clear(self) -> None:
+        folder = self.root / "backups"
+        folder.mkdir()
+        self.assertIsNone(config_backup_dir(self.env))
+        remember_config_backup_dir(folder, self.env)
+        self.assertEqual(config_backup_dir(self.env), folder)
+        remember_config_backup_dir(None, self.env)
+        self.assertIsNone(config_backup_dir(self.env))
 
     def test_chooser_sorts_are_remembered_per_key(self) -> None:
         self.assertIsNone(chooser_sort("import.mercadopago", self.env))

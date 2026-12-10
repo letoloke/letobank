@@ -1254,7 +1254,8 @@ class PreviewPane(QWidget):
             else:
                 self.empty_title.setText(entry.name)
                 self.empty_hint.setText(
-                    "Folder selected. Press Enter or → to browse it."
+                    "Folder selected. Enter or → browses it; "
+                    "Choose folder selects the current folder."
                 )
             return
         if entry.kind == "image" and entry.size <= 32 * 1024 * 1024:
@@ -1396,6 +1397,7 @@ class FileChooserDialog(QDialog):
         filters: str = "All files (*)",
         multiple: bool = False,
         save: bool = False,
+        directory: bool = False,
         suggested_name: str = "",
         default_suffix: str = "",
         key: str = "",
@@ -1406,8 +1408,9 @@ class FileChooserDialog(QDialog):
         self.setMinimumSize(820, 520)
         self.setSizeGripEnabled(True)
         self._title = title
-        self._multiple = multiple
-        self._save = save
+        self._directory = directory
+        self._multiple = multiple and not directory
+        self._save = save and not directory
         self._default_suffix = default_suffix
         self._suggested_name = suggested_name
         self._key = key.strip()
@@ -1432,7 +1435,7 @@ class FileChooserDialog(QDialog):
         if remembered is not None:
             start_path = remembered
         initial_file: Path | None = None
-        if save:
+        if self._save:
             suggested = Path(suggested_name).expanduser()
             if suggested.is_absolute():
                 initial_file = suggested
@@ -1510,6 +1513,7 @@ class FileChooserDialog(QDialog):
         for label, patterns in self._filters:
             self.filter_combo.addItem(label, patterns)
         self.filter_combo.setMinimumWidth(130)
+        self.filter_combo.setVisible(not self._directory)
         search_row.addWidget(self.filter_combo)
         self.sort_combo = QComboBox(self.browser_panel.body)
         self.sort_combo.setFont(_mono_font(10, 500))
@@ -1619,7 +1623,10 @@ class FileChooserDialog(QDialog):
         self.cancel_button.clicked.connect(self._cancel)
         action_row.addWidget(self.cancel_button)
         self.accept_button = QPushButton(
-            "Save" if self._save else "Open", self
+            "Choose folder"
+            if self._directory
+            else ("Save" if self._save else "Open"),
+            self,
         )
         self.accept_button.setFont(_mono_font(10, 600))
         self.accept_button.setProperty("role", "primary")
@@ -1630,12 +1637,19 @@ class FileChooserDialog(QDialog):
         action_row.addWidget(self.accept_button)
         root.addLayout(action_row)
 
-        hints = QLabel(
-            "↑↓/jk move   ⏎/→ open   ←/h parent   space select   "
-            "Ctrl+A all   / search   Ctrl+L path   Ctrl+H hidden   "
-            "F5 refresh   esc cancel",
-            self,
-        )
+        if self._directory:
+            hint_text = (
+                "↑↓/jk move   ⏎/→ open folder   ←/h parent   "
+                "/ search   Ctrl+L path   Ctrl+H hidden   "
+                "F5 refresh   esc cancel"
+            )
+        else:
+            hint_text = (
+                "↑↓/jk move   ⏎/→ open   ←/h parent   space select   "
+                "Ctrl+A all   / search   Ctrl+L path   Ctrl+H hidden   "
+                "F5 refresh   esc cancel"
+            )
+        hints = QLabel(hint_text, self)
         hints.setFont(_mono_font(9, 400))
         hints.setStyleSheet(f"color:{C.MUTED_DARK};")
         hints.setWordWrap(True)
@@ -1807,6 +1821,8 @@ class FileChooserDialog(QDialog):
             and _matches_filter(entry, patterns)
             and (not query or query in fold_search(entry.name))
         ]
+        if self._directory:
+            visible = [entry for entry in visible if entry.is_dir]
         directories = [entry for entry in visible if entry.is_dir]
         files = [entry for entry in visible if not entry.is_dir]
         directories.sort(
@@ -1899,6 +1915,12 @@ class FileChooserDialog(QDialog):
 
     def _activate_current(self) -> None:
         entry = self._current_entry()
+        if self._directory:
+            if entry is not None and entry.is_dir:
+                self.navigate(entry.path)
+            else:
+                self.accept()
+            return
         if entry is None:
             return
         if entry.is_dir:
@@ -1907,6 +1929,12 @@ class FileChooserDialog(QDialog):
             self._activate_entry(entry)
 
     def _activate_entry(self, entry: FileEntry) -> None:
+        if self._directory:
+            if entry.is_dir:
+                self.navigate(entry.path)
+            else:
+                self.accept()
+            return
         if self._save:
             if self.filename_edit is not None:
                 self.filename_edit.setText(entry.name)
@@ -2005,7 +2033,9 @@ class FileChooserDialog(QDialog):
                 if entry.path in self._checked and not entry.is_dir
             ]
         )
-        if self._multiple:
+        if self._directory:
+            self.browser_footer_label.setText(f"{total} folders")
+        elif self._multiple:
             self.browser_footer_label.setText(
                 f"{total} items"
                 + (f" · {selected} selected" if selected else "")
@@ -2015,7 +2045,10 @@ class FileChooserDialog(QDialog):
         index = self.table.currentIndex()
         current = index.row() + 1 if index.isValid() and total else 0
         self.position_label.setText(f"{current}/{total}")
-        if self._save:
+        if self._directory:
+            self.accept_button.setText("Choose folder")
+            self.accept_button.setEnabled(True)
+        elif self._save:
             self.accept_button.setText("Save")
             if self.filename_edit is not None:
                 self.accept_button.setEnabled(
@@ -2056,6 +2089,11 @@ class FileChooserDialog(QDialog):
     # ------------------------------------------------------------ accept
     def accept(self) -> None:  # noqa: N802
         if self.result_paths:
+            return
+        if self._directory:
+            self.result_paths = [self.current_dir]
+            self._remember_target(self.current_dir)
+            super().accept()
             return
         if self._save:
             self._accept_save()
@@ -2152,6 +2190,7 @@ def choose_paths(
     filters: str = "All files (*)",
     multiple: bool = False,
     save: bool = False,
+    directory: bool = False,
     suggested_name: str = "",
     default_suffix: str = "",
     key: str = "",
@@ -2164,6 +2203,7 @@ def choose_paths(
         filters=filters,
         multiple=multiple,
         save=save,
+        directory=directory,
         suggested_name=suggested_name,
         default_suffix=default_suffix,
         key=key,

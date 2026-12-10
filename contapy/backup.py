@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import tempfile
+import uuid
 import zipfile
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from . import __version__
@@ -42,6 +45,36 @@ Restore on another computer
 
 The config contains the LAN sync token; keep this archive private.
 """
+
+
+def backup_config(
+    destination: str | Path,
+    day: date | None = None,
+    *,
+    force: bool = False,
+    environ: dict[str, str] | None = None,
+) -> Path | None:
+    """Write today's config.json backup once, or replace it when forced."""
+    source = config_path(environ)
+    if not source.exists():
+        return None
+    folder = Path(destination).expanduser()
+    folder.mkdir(parents=True, exist_ok=True)
+    day = day or date.today()
+    target = folder / f"config-{day.isoformat()}.json"
+    if target.exists() and not force:
+        return None
+    temporary = folder / f".{target.name}.{uuid.uuid4().hex}.tmp"
+    try:
+        shutil.copy2(source, temporary)
+        os.replace(temporary, target)
+    except BaseException:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return target
 
 
 def backup_setup(

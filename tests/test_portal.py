@@ -12,6 +12,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from contapy.portal import (
     _should_use_letobank,
     _should_use_portal,
+    choose_directory,
     choose_file,
     choose_files,
     save_file,
@@ -70,6 +71,58 @@ class FileChooserDispatchTests(unittest.TestCase):
             )
             self.assertEqual(
                 chooser.call_args.kwargs["key"], "import.mercadopago"
+            )
+
+    def test_choose_directory_uses_the_letobank_chooser(self) -> None:
+        chosen = Path("/tmp/backups")
+        with mock.patch(
+            "contapy.portal._should_use_letobank", return_value=True
+        ), mock.patch(
+            "contapy.portal._letobank_choose", return_value=[chosen]
+        ) as chooser:
+            self.assertEqual(
+                choose_directory(
+                    None,
+                    "Choose folder",
+                    Path.home(),
+                    key="settings.config_backup",
+                ),
+                chosen,
+            )
+            self.assertTrue(chooser.call_args.kwargs["directory"])
+            self.assertEqual(
+                chooser.call_args.kwargs["key"],
+                "settings.config_backup",
+            )
+
+    def test_qt_directory_fallback_remembers_the_folder(self) -> None:
+        remembered = Path("/tmp/remembered")
+        chosen = "/tmp/remembered/backups"
+        with mock.patch(
+            "contapy.portal._should_use_letobank", return_value=False
+        ), mock.patch(
+            "contapy.portal._should_use_portal", return_value=False
+        ), mock.patch(
+            "contapy.portal.last_chooser_location",
+            return_value=remembered,
+        ), mock.patch(
+            "contapy.portal.remember_chooser_location"
+        ) as remember, mock.patch(
+            "contapy.portal.QFileDialog.getExistingDirectory",
+            return_value=chosen,
+        ) as qt:
+            self.assertEqual(
+                choose_directory(
+                    None,
+                    "Choose folder",
+                    Path.home(),
+                    key="settings.config_backup",
+                ),
+                Path(chosen),
+            )
+            self.assertEqual(qt.call_args.args[2], str(remembered))
+            remember.assert_called_once_with(
+                "settings.config_backup", Path(chosen)
             )
 
     def test_qt_fallback_uses_and_remembers_the_chooser_location(

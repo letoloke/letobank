@@ -6,10 +6,11 @@ import sqlite3
 import tempfile
 import unittest
 import zipfile
+from datetime import date
 from pathlib import Path
 
 from contapy.activity import activity_log_path
-from contapy.backup import README_NAME, backup_setup
+from contapy.backup import README_NAME, backup_config, backup_setup
 from contapy.config import config_path
 from contapy.db import DataStore
 
@@ -81,6 +82,57 @@ class BackupSetupTests(unittest.TestCase):
             self.assertEqual(
                 set(archive.namelist()), {"contapy.db", README_NAME}
             )
+
+
+class ConfigBackupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.env = {"XDG_CONFIG_HOME": str(self.root / "config")}
+        self.config = config_path(self.env)
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text(
+            '{"theme": "letobank-cli"}', encoding="utf-8"
+        )
+
+    def test_writes_todays_backup_once(self) -> None:
+        folder = self.root / "backups"
+        day = date(2026, 12, 10)
+        target = backup_config(folder, day=day, environ=self.env)
+
+        self.assertEqual(target, folder / "config-2026-12-10.json")
+        self.assertEqual(
+            target.read_text(encoding="utf-8"),
+            '{"theme": "letobank-cli"}',
+        )
+        self.assertIsNone(
+            backup_config(folder, day=day, environ=self.env)
+        )
+
+    def test_force_updates_the_same_daily_file(self) -> None:
+        folder = self.root / "backups"
+        day = date(2026, 12, 10)
+        target = backup_config(folder, day=day, environ=self.env)
+        self.config.write_text('{"theme": "custom"}', encoding="utf-8")
+
+        replaced = backup_config(
+            folder, day=day, force=True, environ=self.env
+        )
+        self.assertEqual(replaced, target)
+        self.assertEqual(
+            target.read_text(encoding="utf-8"), '{"theme": "custom"}'
+        )
+
+    def test_missing_config_is_skipped(self) -> None:
+        self.config.unlink()
+        self.assertIsNone(
+            backup_config(
+                self.root / "backups",
+                day=date(2026, 12, 10),
+                environ=self.env,
+            )
+        )
 
 
 if __name__ == "__main__":

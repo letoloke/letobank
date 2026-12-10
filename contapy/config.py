@@ -226,6 +226,29 @@ def chooser_locations(
     }
 
 
+def config_backup_dir(
+    environ: dict[str, str] | None = None,
+) -> Path | None:
+    """The folder chosen for automatic config.json backups."""
+    value = _read(environ).get("config_backup_dir")
+    if isinstance(value, str) and value.strip():
+        return Path(value).expanduser()
+    return None
+
+
+def remember_config_backup_dir(
+    path: str | Path | None,
+    environ: dict[str, str] | None = None,
+) -> None:
+    """Set or clear the folder used for automatic config.json backups."""
+    data = _read(environ)
+    if path is None or not str(path).strip():
+        data.pop("config_backup_dir", None)
+    else:
+        data["config_backup_dir"] = str(Path(path).expanduser())
+    _write(data, environ)
+
+
 SORT_MODES = ("name", "size", "modified", "created", "type")
 DEFAULT_SORT_MODE = "name"
 DEFAULT_SORT_DESCENDING = False

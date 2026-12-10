@@ -184,6 +184,24 @@ class FileChooserTests(unittest.TestCase):
                 choose_paths(None, "Choose", self.folder), chosen
             )
 
+    def test_directory_mode_lists_folders_and_chooses_the_current_one(
+        self,
+    ) -> None:
+        dialog = self.dialog(filters="All files (*)", directory=True)
+        names = [entry.name for entry in dialog._visible]
+
+        self.assertTrue(dialog._directory)
+        self.assertEqual(dialog.accept_button.text(), "Choose folder")
+        self.assertIn("Accounts", names)
+        self.assertIn("Statements", names)
+        self.assertNotIn("notes.md", names)
+        self.assertNotIn("MercadoPago-2026-12-01.csv", names)
+
+        dialog.accept()
+        self.assertEqual(
+            dialog.result_paths, [self.folder.resolve()]
+        )
+
     def test_chooser_remembers_the_last_location_per_key(self) -> None:
         config_home = self.folder / "config-home"
         config_home.mkdir()

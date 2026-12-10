@@ -67,7 +67,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..branding import APP_NAME
-from ..backup import backup_setup
+from ..backup import backup_config, backup_setup
 from ..config import (
     ACCOUNT_COLUMNS,
     DEFAULT_FRAME_COLORS,
@@ -76,6 +76,7 @@ from ..config import (
     account_columns_choice,
     apply_theme_snapshot,
     category_color_overrides,
+    config_backup_dir,
     custom_themes,
     date_format_choice,
     delete_custom_theme,
@@ -87,6 +88,7 @@ from ..config import (
     ledger_window_mode,
     remember_account_columns,
     remember_category_colors,
+    remember_config_backup_dir,
     remember_custom_theme,
     remember_date_format,
     remember_file_chooser,
@@ -117,7 +119,7 @@ from ..models import (
     ordered_categories,
 )
 from ..money import friendly_date, money
-from ..portal import save_file
+from ..portal import choose_directory, save_file
 from ..search_text import fold_search
 from ..theme import (
     C,
@@ -2478,6 +2480,47 @@ class PreferencesDialog(QDialog):
         chooser_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(chooser_help)
 
+        backup_row = QHBoxLayout()
+        backup_row.setSpacing(8)
+        backup_label = QLabel("Config backup")
+        backup_label.setFont(font(13, 400))
+        backup_label.setStyleSheet(f"color:{C.TEXT_SOFT};")
+        backup_row.addWidget(backup_label)
+        self.config_backup_path_label = QLineEdit()
+        self.config_backup_path_label.setReadOnly(True)
+        self.config_backup_path_label.setFont(font(12, 400))
+        self.config_backup_path_label.setPlaceholderText(
+            "Not set — choose a folder"
+        )
+        backup_row.addWidget(self.config_backup_path_label, 1)
+        self.config_backup_button = QPushButton("Choose…")
+        self.config_backup_button.setAutoDefault(False)
+        self.config_backup_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.config_backup_button.clicked.connect(
+            self._choose_config_backup_folder
+        )
+        backup_row.addWidget(self.config_backup_button)
+        self.config_backup_now_button = QPushButton("Back up now")
+        self.config_backup_now_button.setAutoDefault(False)
+        self.config_backup_now_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.config_backup_now_button.clicked.connect(
+            lambda: self._backup_config_now(notify=True)
+        )
+        backup_row.addWidget(self.config_backup_now_button)
+        root.addLayout(backup_row)
+
+        config_backup_help = QLabel(
+            "A daily copy of config.json is saved here. LetoBank asks for a "
+            "folder on close until this is set."
+        )
+        config_backup_help.setWordWrap(True)
+        config_backup_help.setFont(font(12, 400))
+        config_backup_help.setStyleSheet(f"color:{C.MUTED_DARK};")
+        root.addWidget(config_backup_help)
+        self._refresh_config_backup_label()
+
         path_label = QLabel(str(store.path))
         path_label.setWordWrap(True)
         path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -2672,6 +2715,70 @@ class PreferencesDialog(QDialog):
         if chooser and chooser != file_chooser_choice():
             remember_file_chooser(chooser)
         super().accept()
+
+    def _refresh_config_backup_label(self) -> None:
+        folder = config_backup_dir()
+        if folder is None:
+            self.config_backup_path_label.clear()
+            self.config_backup_path_label.setToolTip(
+                "No config backup folder configured"
+            )
+        else:
+            self.config_backup_path_label.setText(str(folder))
+            self.config_backup_path_label.setToolTip(str(folder))
+
+    def _choose_config_backup_folder(self) -> None:
+        start = config_backup_dir() or Path.home()
+        folder = choose_directory(
+            self,
+            "Choose config backup folder",
+            start,
+            key="settings.config_backup",
+        )
+        if folder is None:
+            return
+        try:
+            remember_config_backup_dir(folder)
+        except OSError as exc:
+            QMessageBox.critical(
+                self,
+                "Config backup folder",
+                f"LetoBank could not save the folder setting:\n{exc}",
+            )
+            return
+        self._refresh_config_backup_label()
+        self._backup_config_now(notify=True)
+
+    def _backup_config_now(self, notify: bool = False) -> None:
+        folder = config_backup_dir()
+        if folder is None:
+            if notify:
+                QMessageBox.information(
+                    self,
+                    "Config backup",
+                    "Choose a config backup folder first.",
+                )
+            return
+        try:
+            target = backup_config(folder, force=True)
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Config backup failed", str(exc)
+            )
+            return
+        if notify:
+            if target is None:
+                QMessageBox.information(
+                    self,
+                    "Config backup",
+                    "There is no config.json to back up yet.",
+                )
+            else:
+                QMessageBox.information(
+                    self,
+                    "Config backup",
+                    f"Saved config.json to:\n{target}",
+                )
 
     def _backup_setup(self) -> None:
         default = (

@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -59,6 +60,87 @@ class MainWindowLayoutTests(unittest.TestCase):
                 [action.text() for action in view_menu.actions()],
             )
         finally:
+            window.close()
+
+
+    def test_config_backup_prompt_only_when_a_folder_is_missing(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = DataStore(Path(tmp.name) / "backup-prompt.db", seed=False)
+        window = MainWindow(store)
+        try:
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "QT_QPA_PLATFORM": "wayland",
+                    "LETOBANK_NO_BACKUP_PROMPT": "",
+                },
+                clear=False,
+            ), mock.patch(
+                "contapy.main_window.config_backup_dir",
+                return_value=None,
+            ):
+                self.assertTrue(window._config_backup_needed())
+
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "QT_QPA_PLATFORM": "wayland",
+                    "LETOBANK_NO_BACKUP_PROMPT": "",
+                },
+                clear=False,
+            ), mock.patch(
+                "contapy.main_window.config_backup_dir",
+                return_value=Path("/tmp"),
+            ):
+                self.assertFalse(window._config_backup_needed())
+
+            blocked = Path(tmp.name) / "blocked"
+            blocked.write_text("not a folder", encoding="utf-8")
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "QT_QPA_PLATFORM": "wayland",
+                    "LETOBANK_NO_BACKUP_PROMPT": "",
+                },
+                clear=False,
+            ), mock.patch(
+                "contapy.main_window.config_backup_dir",
+                return_value=blocked,
+            ):
+                self.assertTrue(window._config_backup_needed())
+
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "QT_QPA_PLATFORM": "wayland",
+                    "LETOBANK_NO_BACKUP_PROMPT": "1",
+                },
+                clear=False,
+            ):
+                self.assertFalse(window._config_backup_needed())
+
+            with mock.patch.dict(
+                os.environ, {"QT_QPA_PLATFORM": "offscreen"}, clear=False
+            ):
+                self.assertFalse(window._config_backup_needed())
+        finally:
+            window.close()
+
+    def test_close_is_ignored_until_config_backup_is_confirmed(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = DataStore(Path(tmp.name) / "backup-close.db", seed=False)
+        window = MainWindow(store)
+        window._confirm_config_backup = mock.Mock(return_value=False)
+        event = mock.Mock()
+        try:
+            window.closeEvent(event)
+            event.ignore.assert_called_once()
+            event.accept.assert_not_called()
+            self.assertFalse(window._closing)
+        finally:
+            window._confirm_config_backup = mock.Mock(return_value=True)
             window.close()
 
 

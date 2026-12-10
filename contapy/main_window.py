@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from datetime import date, timedelta
@@ -29,11 +30,13 @@ from PySide6.QtWidgets import (
 
 from .airbnb import transform as transform_airbnb
 from .banamex import transform as transform_banamex
+from .backup import backup_config
 from .booking import transform as transform_booking
 from .config import (
     account_columns_choice,
     category_color_overrides,
     chart_style_choice,
+    config_backup_dir,
     date_format_choice,
     font_family_choice,
     font_weights_choice,
@@ -42,6 +45,7 @@ from .config import (
     loan_alert_days,
     loan_overdue_alerts,
     remember_chart_style,
+    remember_config_backup_dir,
     remember_database,
     resolved_frame_colors,
     sync_port,
@@ -53,7 +57,7 @@ from .dates import set_date_format
 from .csv_io import combine_csv_documents
 from .db import DataStore
 from .paths import is_temporary_database
-from .portal import choose_file, choose_files, save_file
+from .portal import choose_directory, choose_file, choose_files, save_file
 from .lansync import lan_ip
 from .mercadopago import (
     is_csv_export as is_mercadopago_csv_export,
@@ -131,9 +135,10 @@ class MainWindow(QMainWindow):
 
         self._backup_timer = QTimer(self)
         self._backup_timer.setInterval(60 * 60 * 1000)
-        self._backup_timer.timeout.connect(lambda: self._daily_backup(notify=True))
+        self._backup_timer.timeout.connect(self._periodic_backup)
         self._backup_timer.start()
         self._daily_backup()
+        self._daily_config_backup()
 
         self._activity_timer = QTimer(self)
         self._activity_timer.setInterval(5 * 60 * 1000)
@@ -1285,10 +1290,15 @@ class MainWindow(QMainWindow):
         self.refresh_all()
         self.show_toast(f"Opened {target.name}")
         self._daily_backup()
+        self._daily_config_backup()
         return True
 
     def _update_window_title(self) -> None:
         self.setWindowTitle(f"{APP_NAME} — {self.store.path.name}")
+
+    def _periodic_backup(self) -> None:
+        self._daily_backup(notify=True)
+        self._daily_config_backup(notify=True)
 
     def _daily_backup(self, notify: bool = False) -> None:
         try:
@@ -1300,6 +1310,81 @@ class MainWindow(QMainWindow):
             return
         if created is not None and notify:
             self.show_toast(f"Daily backup: {created.name}")
+
+    def _daily_config_backup(self, notify: bool = False) -> None:
+        folder = config_backup_dir()
+        if folder is None:
+            return
+        try:
+            created = backup_config(folder)
+        except Exception as exc:  # pragma: no cover - filesystem problems
+            print(
+                f"{APP_NAME}: config backup failed: {exc}",
+                file=sys.stderr,
+            )
+            if notify:
+                self.show_toast("Config backup failed")
+            return
+        if created is not None and notify:
+            self.show_toast(f"Config backup: {created.name}")
+
+    def _config_backup_needed(self) -> bool:
+        if os.environ.get("LETOBANK_NO_BACKUP_PROMPT"):
+            return False
+        if "offscreen" in os.environ.get("QT_QPA_PLATFORM", ""):
+            return False
+        folder = config_backup_dir()
+        if folder is None:
+            return True
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return True
+        return not folder.is_dir()
+
+    def _confirm_config_backup(self) -> bool:
+        if not self._config_backup_needed():
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("Config backup folder not set")
+        box.setText("LetoBank is not backing up config.json yet.")
+        box.setInformativeText(
+            "A daily copy of config.json keeps your theme, preferences and "
+            "sync token safe. Choose a folder now, or close LetoBank "
+            "without a config backup. This reminder appears every time you "
+            "close LetoBank until a folder is set."
+        )
+        choose = box.addButton(
+            "Choose folder…", QMessageBox.ButtonRole.AcceptRole
+        )
+        close = box.addButton(
+            "Close without backup", QMessageBox.ButtonRole.DestructiveRole
+        )
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(choose)
+        box.exec()
+        if box.clickedButton() is choose:
+            start = config_backup_dir() or Path.home()
+            folder = choose_directory(
+                self,
+                "Choose config backup folder",
+                start,
+                key="settings.config_backup",
+            )
+            if folder is None:
+                return False
+            try:
+                remember_config_backup_dir(folder)
+            except OSError as exc:
+                QMessageBox.critical(
+                    self,
+                    "Config backup folder",
+                    f"LetoBank could not save the folder setting:\n{exc}",
+                )
+                return False
+            self._daily_config_backup(notify=True)
+            return True
+        return box.clickedButton() is close
 
     def show_import_menu(self) -> None:
         self.import_menu.popup(QCursor.pos())
@@ -1958,10 +2043,14 @@ class MainWindow(QMainWindow):
             card.hide()
 
     def closeEvent(self, event):  # noqa: N802
+        if not self._confirm_config_backup():
+            event.ignore()
+            return
         self._closing = True
         self._record_activity("Application closed")
         self._flush_activity()
         self._daily_backup()
+        self._daily_config_backup()
         if self.reports_window is not None:
             try:
                 self.reports_window.close()

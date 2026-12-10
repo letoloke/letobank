@@ -68,6 +68,7 @@ def _letobank_choose(
     *,
     multiple: bool = False,
     save: bool = False,
+    directory: bool = False,
     filters: str = "All files (*)",
     suggested_name: str = "",
     default_suffix: str = "",
@@ -82,6 +83,7 @@ def _letobank_choose(
         filters=filters,
         multiple=multiple,
         save=save,
+        directory=directory,
         suggested_name=suggested_name,
         default_suffix=default_suffix,
         key=key,
@@ -96,6 +98,7 @@ def _portal_choose(
     multiple: bool = False,
     save: bool = False,
     suggested_name: str = "",
+    directory: bool = False,
 ) -> list[Path]:
     try:
         from PySide6.QtDBus import QDBusConnection, QDBusMessage
@@ -121,7 +124,7 @@ def _portal_choose(
     options: dict[str, object] = {
         "handle_token": token,
         "multiple": multiple,
-        "directory": False,
+        "directory": directory,
         "modal": True,
         "accept_label": "Save" if save else "Open",
         "current_folder": QByteArray((str(start) + "\0").encode()),
@@ -275,6 +278,44 @@ def choose_files(
     if result:
         _remember_choice(key, result[0])
     return result
+
+
+def choose_directory(
+    parent: QWidget | None,
+    title: str,
+    start: str | Path,
+    *,
+    key: str = "",
+) -> Path | None:
+    """Choose one folder with the configured chooser."""
+    start_path = Path(start).expanduser()
+    if _should_use_letobank():
+        paths = _letobank_choose(
+            parent,
+            title,
+            start_path,
+            directory=True,
+            key=key,
+        )
+        return paths[0] if paths else None
+    start_path = _with_remembered_location(key, start_path)
+    if _should_use_portal():
+        try:
+            paths = _portal_choose(
+                parent, title, start_path, directory=True
+            )
+            if paths:
+                _remember_choice(key, paths[0])
+            return paths[0] if paths else None
+        except _PortalUnavailable:
+            pass
+    path = QFileDialog.getExistingDirectory(
+        parent, title, str(start_path)
+    )
+    if path:
+        _remember_choice(key, Path(path))
+        return Path(path)
+    return None
 
 
 def save_file(
