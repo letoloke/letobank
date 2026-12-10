@@ -634,7 +634,7 @@ The demo figures are aligned to the reference: last 30 days **$167,248.99**, rec
 - **Transaction editor** — Expense/Income/Transfer tabs, payment mode, number, tags, status icons, type-to-search combos, split allocations, and Enter-to-save.
 - **Activity history** — a Markdown action log beside the database with **View Activity History** and **Save Activity History As…** in the File menu, flushed every five minutes.
 - **Startup database chooser** — before the main window opens, shows the full database path with **Start** and **Change…**. A missing or temporary path disables Start, and temporary databases are never remembered. **Change…** uses the file chooser selected in **Preferences → File chooser**.
-- **File chooser** — every file open/save dialog uses the configured chooser: **Qt file dialog** (default, reliable) or **System portal**. On Omarchy the system portal opens Folio; if it opens on another workspace or does not appear, switch back to Qt. The portal is used for database open/save, imports, exports, chart images, setup backups and activity history.
+- **File chooser** — every file open/save dialog uses the configured chooser: **Qt file dialog** (default, reliable) or **System portal**. On Omarchy the system portal opens Folio; a Hyprland window rule keeps it on the regular workspace when a special workspace is open, and you can switch back to Qt if it does not appear. The portal is used for database open/save, imports, exports, chart images, setup backups and activity history.
 - **Import menu** — `Ctrl+I` opens a source picker for CSV, Airbnb, Booking, Banamex, Nubank and Mercado Pago imports; each main-window import writes a full pre-import backup and can be reverted from the same menu.
 - **CSV import** — automatic English/Spanish header detection, editable field mapping, remembered header profiles, mapped-row preview with sortable columns and per-row import checkboxes, multi-row selection with Space/Uncheck selected, optional automatic assignment rules, duplicate detection by memo, target-account selection, optional memo-to-payee fallback and session-only **NEW** badges on imported ledger rows.
 - **Airbnb import** — groups transactions by confirmation code, splits reservations into reservation, cleaning-fee and service-fee rows, reconciles each group to the source `Monto`, and includes the guest name in each memo.
@@ -775,8 +775,26 @@ full path of the database it is about to open:
 The **Change…** picker uses the chooser selected in **Preferences → File
 chooser**. The default is the **Qt file dialog** because it is the most reliable.
 Switch to **System portal** to use the desktop chooser; on Omarchy that is
-**Folio**. If the portal opens on another workspace or does not appear, switch
-back to Qt.
+**Folio**. If the portal opens on a hidden special workspace, add the Hyprland
+rule below; if it does not appear at all, switch back to Qt.
+
+On Omarchy, Folio's chooser can open on a special workspace (for example the
+Quake console) while it is open. Add this rule to
+`~/.config/hypr/hyprland.lua` to keep it on the regular workspace underneath:
+
+```lua
+o.window("folio-chooser", { workspace = "e+0" })
+```
+
+Then reload Hyprland:
+
+```bash
+hyprctl reload
+hyprctl configerrors
+```
+
+`e+0` means the open regular workspace, so the chooser appears where you are
+working instead of on the hidden special workspace.
 
 The chosen path is remembered in `~/.config/contapy/config.json` (honouring
 `XDG_CONFIG_HOME`, or `%APPDATA%\contapy\config.json` on Windows) and is used
