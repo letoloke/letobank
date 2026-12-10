@@ -1915,10 +1915,13 @@ class BulkEditDialog(QDialog):
         categories: list[Category],
         count: int,
         parent: QWidget | None = None,
+        *,
+        rows: list[TransactionRow] | None = None,
     ):
         super().__init__(parent)
         self.store = store
         self.count = count
+        self.rows = list(rows or [])
         self.setWindowTitle(f"Edit {count} transactions")
         self.setModal(True)
         self.setMinimumWidth(590)
@@ -1933,7 +1936,9 @@ class BulkEditDialog(QDialog):
 
         note = QLabel(
             "Tick only the fields you want to change. Every other value is kept "
-            "exactly as it is, and dates, amounts and accounts are not touched."
+            "exactly as it is, and dates, amounts and accounts are not touched. "
+            "Fields with different selected values are marked and will be "
+            "overwritten."
         )
         note.setWordWrap(True)
         note.setFont(font(12, 400))
@@ -1951,7 +1956,7 @@ class BulkEditDialog(QDialog):
         self.payee_combo.set_choices(
             [(payee, payee) for payee in store.payees()], select_first=False
         )
-        self.payee_check, payee_row = self._edit_row(
+        self.payee_check, payee_row, self.payee_mixed = self._edit_row(
             self.payee_combo, "Replace the payee on every selected transaction"
         )
         form.addRow("Payee:", payee_row)
@@ -1960,7 +1965,7 @@ class BulkEditDialog(QDialog):
         self.category_combo.addItem("Uncategorized", None)
         for category in ordered_categories(categories):
             self.category_combo.addItem(category.full_name, category.id)
-        self.category_check, category_row = self._edit_row(
+        self.category_check, category_row, self.category_mixed = self._edit_row(
             self.category_combo, "Replace the category on every selected transaction"
         )
         form.addRow("Category:", category_row)
@@ -1985,14 +1990,14 @@ class BulkEditDialog(QDialog):
                 payment_choices.append((item, item))
                 seen.add(item)
         self.payment_combo.set_choices(payment_choices)
-        self.payment_check, payment_row = self._edit_row(
+        self.payment_check, payment_row, self.payment_mixed = self._edit_row(
             self.payment_combo, "Replace the payment method on every selected transaction"
         )
         form.addRow("Payment:", payment_row)
 
         self.number_edit = QLineEdit()
         self.number_edit.setPlaceholderText("Cheque, invoice or reference number")
-        self.number_check, number_row = self._edit_row(
+        self.number_check, number_row, self.number_mixed = self._edit_row(
             self.number_edit, "Replace the reference number on every selected transaction"
         )
         form.addRow("Number:", number_row)
@@ -2013,15 +2018,16 @@ class BulkEditDialog(QDialog):
         self.tags_mode.setToolTip(
             "Set replaces the current tags; Add appends this text to them."
         )
+        self.tags_mode.currentIndexChanged.connect(self._update_mixed_labels)
         tags_layout.addWidget(self.tags_mode)
-        self.tags_check, tags_row = self._edit_row(
+        self.tags_check, tags_row, self.tags_mixed = self._edit_row(
             tags_field, "Change tags on every selected transaction"
         )
         form.addRow("Tags:", tags_row)
 
         self.memo_edit = QLineEdit()
         self.memo_edit.setPlaceholderText("Optional note")
-        self.memo_check, memo_row = self._edit_row(
+        self.memo_check, memo_row, self.memo_mixed = self._edit_row(
             self.memo_edit, "Replace the memo on every selected transaction"
         )
         form.addRow("Memo:", memo_row)
@@ -2045,11 +2051,23 @@ class BulkEditDialog(QDialog):
         root.addWidget(buttons)
 
         self._update_apply()
+        self._update_mixed_labels()
 
     # ----------------------------------------------------------------- pieces
+    def _mixed_label(self) -> QLabel:
+        label = QLabel("Different values")
+        label.setFont(font(11, 400))
+        label.setStyleSheet(f"color:{C.ORANGE};")
+        label.setToolTip(
+            "The selected transactions have different values for this field. "
+            "Applying the change will overwrite all of them."
+        )
+        label.hide()
+        return label
+
     def _edit_row(
         self, widget: QWidget, tooltip: str
-    ) -> tuple[QCheckBox, QWidget]:
+    ) -> tuple[QCheckBox, QWidget, QLabel]:
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -2059,9 +2077,12 @@ class BulkEditDialog(QDialog):
         widget.setEnabled(False)
         check.toggled.connect(widget.setEnabled)
         check.toggled.connect(self._update_apply)
+        check.toggled.connect(self._update_mixed_labels)
         layout.addWidget(check)
         layout.addWidget(widget, 1)
-        return check, row
+        mixed = self._mixed_label()
+        layout.addWidget(mixed)
+        return check, row, mixed
 
     def _update_apply(self) -> None:
         enabled = any(
@@ -2077,6 +2098,95 @@ class BulkEditDialog(QDialog):
         )
         if hasattr(self, "apply_button"):
             self.apply_button.setEnabled(enabled)
+
+    def _field_values(self, field: str) -> list[str]:
+        if field == "category":
+            return [str(row.category_id) for row in self.rows]
+        return [
+            str(getattr(row, field, "") or "").strip()
+            for row in self.rows
+        ]
+
+    def _mixed_count(self, field: str) -> int:
+        return len(set(self._field_values(field)))
+
+    def _update_mixed_labels(self) -> None:
+        if not hasattr(self, "payee_mixed"):
+            return
+        self.payee_mixed.setVisible(
+            self.payee_check.isChecked() and self._mixed_count("payee") > 1
+        )
+        self.category_mixed.setVisible(
+            self.category_check.isChecked()
+            and self._mixed_count("category") > 1
+        )
+        self.payment_mixed.setVisible(
+            self.payment_check.isChecked()
+            and self._mixed_count("payment") > 1
+        )
+        self.number_mixed.setVisible(
+            self.number_check.isChecked()
+            and self._mixed_count("number") > 1
+        )
+        self.memo_mixed.setVisible(
+            self.memo_check.isChecked() and self._mixed_count("memo") > 1
+        )
+        tags_overwrite = self.tags_mode.currentData() == "set"
+        self.tags_mixed.setVisible(
+            self.tags_check.isChecked()
+            and tags_overwrite
+            and self._mixed_count("tags") > 1
+        )
+
+    def _mixed_fields(self) -> list[str]:
+        fields: list[str] = []
+        checks = (
+            ("Payee", "payee", self.payee_check),
+            ("Category", "category", self.category_check),
+            ("Payment", "payment", self.payment_check),
+            ("Number", "number", self.number_check),
+            ("Memo", "memo", self.memo_check),
+        )
+        for label, key, check in checks:
+            count = self._mixed_count(key)
+            if check.isChecked() and count > 1:
+                fields.append(f"{label} ({count} different values)")
+        if (
+            self.tags_check.isChecked()
+            and self.tags_mode.currentData() == "set"
+        ):
+            count = self._mixed_count("tags")
+            if count > 1:
+                fields.append(f"Tags ({count} different values)")
+        return fields
+
+    def _confirm_overwrite(self, fields: list[str]) -> bool:
+        box = QMessageBox(self)
+        box.setWindowTitle("Overwrite different values?")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText(
+            "The selected transactions have different values for:"
+        )
+        box.setInformativeText(
+            "\n".join(f"• {field}" for field in fields)
+            + "\n\nApplying this change will overwrite all of them with the "
+            "same value."
+        )
+        overwrite = box.addButton(
+            "Overwrite", QMessageBox.ButtonRole.AcceptRole
+        )
+        cancel = box.addButton(
+            "Cancel", QMessageBox.ButtonRole.RejectRole
+        )
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() is overwrite
+
+    def accept(self) -> None:  # noqa: N802
+        mixed = self._mixed_fields()
+        if mixed and not self._confirm_overwrite(mixed):
+            return
+        super().accept()
 
     # ----------------------------------------------------------------- result
     def changes(self) -> dict[str, object]:

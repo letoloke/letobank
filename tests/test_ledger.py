@@ -257,6 +257,59 @@ class LedgerHintTests(unittest.TestCase):
             {"category_id": None, "tags": "shared", "tags_mode": "add"},
         )
 
+    def test_bulk_edit_marks_and_warns_about_different_values(self) -> None:
+        first = row(1, -10.0)
+        second = row(2, -20.0)
+        first.memo = "First memo"
+        second.memo = "Second memo"
+        first.payee = "One"
+        second.payee = "Two"
+        first.tags = "a"
+        second.tags = "b"
+        dialog = BulkEditDialog(
+            self.store,
+            self.store.categories(),
+            2,
+            rows=[first, second],
+        )
+        self.addCleanup(dialog.deleteLater)
+
+        dialog.memo_check.setChecked(True)
+        self.assertFalse(dialog.memo_mixed.isHidden())
+        self.assertIn("Memo (2 different values)", dialog._mixed_fields())
+
+        dialog.payee_check.setChecked(True)
+        self.assertIn("Payee (2 different values)", dialog._mixed_fields())
+
+        dialog.tags_check.setChecked(True)
+        dialog.tags_mode.setCurrentIndex(
+            dialog.tags_mode.findData("add")
+        )
+        self.assertFalse(
+            any("Tags" in field for field in dialog._mixed_fields())
+        )
+        dialog.tags_mode.setCurrentIndex(
+            dialog.tags_mode.findData("set")
+        )
+        self.assertTrue(
+            any("Tags" in field for field in dialog._mixed_fields())
+        )
+
+        with mock.patch.object(
+            dialog, "_confirm_overwrite", return_value=False
+        ) as confirm:
+            dialog.accept()
+            self.assertEqual(dialog.result(), 0)
+            confirm.assert_called_once()
+
+        with mock.patch.object(
+            dialog, "_confirm_overwrite", return_value=True
+        ):
+            dialog.accept()
+            self.assertEqual(
+                dialog.result(), QDialog.DialogCode.Accepted
+            )
+
     def test_edit_with_multiple_rows_applies_bulk_changes(self) -> None:
         from contapy.widgets import ledger as ledger_module
 

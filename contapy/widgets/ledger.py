@@ -2188,7 +2188,11 @@ class LedgerWindow(QMainWindow):
             return
 
         dialog = BulkEditDialog(
-            self.store, self.store.categories(), len(editable), self
+            self.store,
+            self.store.categories(),
+            len(editable),
+            self,
+            rows=editable,
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
