@@ -9,6 +9,7 @@ footer.
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -44,6 +45,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -1616,6 +1618,17 @@ class FileChooserDialog(QDialog):
         self.status_label.setStyleSheet(f"color:{C.MUTED};")
         self.status_label.setWordWrap(True)
         action_row.addWidget(self.status_label, 1)
+        self.new_folder_button = QPushButton("New folder", self)
+        self.new_folder_button.setFont(_mono_font(10, 500))
+        self.new_folder_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.new_folder_button.setAutoDefault(False)
+        self.new_folder_button.setToolTip(
+            "Create a folder (Ctrl+Shift+N)"
+        )
+        self.new_folder_button.clicked.connect(self._create_folder)
+        action_row.addWidget(self.new_folder_button)
         self.cancel_button = QPushButton("Cancel", self)
         self.cancel_button.setFont(_mono_font(10, 500))
         self.cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1641,13 +1654,13 @@ class FileChooserDialog(QDialog):
             hint_text = (
                 "↑↓/jk move   ⏎/→ open folder   ←/h parent   "
                 "/ search   Ctrl+L path   Ctrl+H hidden   "
-                "F5 refresh   esc cancel"
+                "Ctrl+Shift+N new folder   F5 refresh   esc cancel"
             )
         else:
             hint_text = (
                 "↑↓/jk move   ⏎/→ open   ←/h parent   space select   "
                 "Ctrl+A all   / search   Ctrl+L path   Ctrl+H hidden   "
-                "F5 refresh   esc cancel"
+                "Ctrl+Shift+N new folder   F5 refresh   esc cancel"
             )
         hints = QLabel(hint_text, self)
         hints.setFont(_mono_font(9, 400))
@@ -1698,6 +1711,11 @@ class FileChooserDialog(QDialog):
         QShortcut(QKeySequence("Ctrl+L"), self, activated=self._focus_path)
         QShortcut(QKeySequence("Ctrl+F"), self, activated=self._focus_search)
         QShortcut(QKeySequence("Ctrl+H"), self, activated=self._toggle_hidden)
+        QShortcut(
+            QKeySequence("Ctrl+Shift+N"),
+            self,
+            activated=self._create_folder,
+        )
         QShortcut(QKeySequence("F5"), self, activated=self.refresh)
         QShortcut(QKeySequence("Escape"), self, activated=self._cancel)
 
@@ -1996,6 +2014,68 @@ class FileChooserDialog(QDialog):
     def _focus_path(self) -> None:
         self.path_bar.path_edit.setFocus()
         self.path_bar.path_edit.selectAll()
+
+    def _create_folder(self) -> None:
+        name, accepted = QInputDialog.getText(
+            self, "New folder", "Folder name:"
+        )
+        if not accepted:
+            return
+        name = name.strip()
+        if not name:
+            return
+        if (
+            name in {".", ".."}
+            or Path(name).name != name
+            or any(ord(character) < 32 for character in name)
+        ):
+            QMessageBox.warning(
+                self,
+                "New folder",
+                "Enter one folder name without slashes or control characters.",
+            )
+            return
+        if os.name == "nt":
+            invalid = set('<>:"/\\|?*')
+            if any(character in invalid for character in name) or name.endswith(
+                (" ", ".")
+            ):
+                QMessageBox.warning(
+                    self,
+                    "New folder",
+                    "That folder name is not valid on Windows.",
+                )
+                return
+        target = self.current_dir / name
+        if target.exists():
+            QMessageBox.warning(
+                self,
+                "New folder",
+                f"“{name}” already exists in this folder.",
+            )
+            return
+        try:
+            target.mkdir()
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "Could not create folder",
+                f"{target}\n\n{exc}",
+            )
+            return
+        if self._directory:
+            self.navigate(target)
+            self._set_status(f"Created folder {name}", C.GREEN)
+            return
+        self.search_edit.blockSignals(True)
+        self.search_edit.clear()
+        self.search_edit.blockSignals(False)
+        if name.startswith(".") and not self._show_hidden:
+            self._show_hidden = True
+            self.path_bar.hidden_button.setText("●")
+        self._load_entries()
+        self._rebuild_visible(select_path=target)
+        self._set_status(f"Created folder {name}", C.GREEN)
 
     def _toggle_hidden(self) -> None:
         self._show_hidden = not self._show_hidden

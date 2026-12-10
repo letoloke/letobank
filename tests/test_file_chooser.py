@@ -202,6 +202,64 @@ class FileChooserTests(unittest.TestCase):
             dialog.result_paths, [self.folder.resolve()]
         )
 
+    def test_new_folder_is_created_and_selected(self) -> None:
+        dialog = self.dialog(filters="All files (*)")
+        with mock.patch(
+            "contapy.widgets.file_chooser.QInputDialog.getText",
+            return_value=("NewFolder", True),
+        ):
+            dialog._create_folder()
+
+        target = self.folder / "NewFolder"
+        self.assertTrue(target.is_dir())
+        self.assertIn("NewFolder", [entry.name for entry in dialog._visible])
+        current = dialog._current_entry()
+        self.assertIsNotNone(current)
+        self.assertEqual(current.path, target)
+
+    def test_new_folder_in_directory_mode_becomes_the_choice(self) -> None:
+        dialog = self.dialog(filters="All files (*)", directory=True)
+        with mock.patch(
+            "contapy.widgets.file_chooser.QInputDialog.getText",
+            return_value=("Backups", True),
+        ):
+            dialog._create_folder()
+
+        target = self.folder / "Backups"
+        self.assertTrue(target.is_dir())
+        self.assertEqual(dialog.current_dir, target)
+        dialog.accept()
+        self.assertEqual(dialog.result_paths, [target])
+
+    def test_new_folder_rejects_duplicates_and_separators(self) -> None:
+        dialog = self.dialog(filters="All files (*)")
+        with mock.patch(
+            "contapy.widgets.file_chooser.QInputDialog.getText",
+            return_value=("Accounts", True),
+        ), mock.patch(
+            "contapy.widgets.file_chooser.QMessageBox.warning"
+        ) as warning:
+            dialog._create_folder()
+        warning.assert_called_once()
+
+        with mock.patch(
+            "contapy.widgets.file_chooser.QInputDialog.getText",
+            return_value=("bad/name", True),
+        ), mock.patch(
+            "contapy.widgets.file_chooser.QMessageBox.warning"
+        ) as warning:
+            dialog._create_folder()
+        warning.assert_called_once()
+
+    def test_new_folder_can_be_cancelled(self) -> None:
+        dialog = self.dialog(filters="All files (*)")
+        with mock.patch(
+            "contapy.widgets.file_chooser.QInputDialog.getText",
+            return_value=("Ignored", False),
+        ):
+            dialog._create_folder()
+        self.assertFalse((self.folder / "Ignored").exists())
+
     def test_chooser_remembers_the_last_location_per_key(self) -> None:
         config_home = self.folder / "config-home"
         config_home.mkdir()
