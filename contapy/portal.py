@@ -14,6 +14,8 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QEventLoop, QObject, QTimer, QUrl, Slot
 from PySide6.QtWidgets import QFileDialog, QWidget
 
+from .config import file_chooser_choice
+
 PORTAL_SERVICE = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
 FILE_CHOOSER = "org.freedesktop.portal.FileChooser"
@@ -26,6 +28,8 @@ class _PortalUnavailable(Exception):
 
 def _should_use_portal() -> bool:
     if os.name != "posix":
+        return False
+    if file_chooser_choice() != "portal":
         return False
     if os.environ.get("LETOBANK_NO_PORTAL"):
         return False
@@ -117,14 +121,18 @@ def _portal_choose(
     loop.exec()
     timer.stop()
 
-    if result.get("code") != 0:
-        if "code" not in result:
-            bus.call(
-                QDBusMessage.createMethodCall(
-                    PORTAL_SERVICE, handle, REQUEST, "Close"
-                )
+    code = result.get("code")
+    if code is None:
+        bus.call(
+            QDBusMessage.createMethodCall(
+                PORTAL_SERVICE, handle, REQUEST, "Close"
             )
-        return []
+        )
+        raise _PortalUnavailable
+    if code != 0:
+        if code == 1:
+            return []
+        raise _PortalUnavailable
 
     results = result.get("results") or {}
     if not isinstance(results, dict):

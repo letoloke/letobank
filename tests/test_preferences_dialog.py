@@ -39,6 +39,21 @@ class PreferencesDialogSizeTests(unittest.TestCase):
         )
         self.assertLessEqual(dialog.width(), available.width())
 
+    def test_file_chooser_can_switch_between_qt_and_portal(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = DataStore(Path(tmp.name) / "prefs.db", seed=False)
+        self.addCleanup(store.close)
+        dialog = PreferencesDialog(store)
+        self.addCleanup(dialog.deleteLater)
+
+        labels = [
+            dialog.file_chooser_combo.itemText(index)
+            for index in range(dialog.file_chooser_combo.count())
+        ]
+        self.assertIn("Qt file dialog (reliable)", labels)
+        self.assertIn("System portal (Folio on Omarchy)", labels)
+
 
 if __name__ == "__main__":
     unittest.main()

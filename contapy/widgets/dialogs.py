@@ -79,6 +79,7 @@ from ..config import (
     custom_themes,
     date_format_choice,
     delete_custom_theme,
+    file_chooser_choice,
     font_family_choice,
     font_weights_choice,
     frame_color_settings,
@@ -88,6 +89,7 @@ from ..config import (
     remember_category_colors,
     remember_custom_theme,
     remember_date_format,
+    remember_file_chooser,
     remember_font_family,
     remember_font_weights,
     remember_frame_colors,
@@ -2440,6 +2442,39 @@ class PreferencesDialog(QDialog):
         ledger_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(ledger_help)
 
+        chooser_row = QHBoxLayout()
+        chooser_row.setSpacing(10)
+        chooser_label = QLabel("File chooser")
+        chooser_label.setFont(font(13, 400))
+        chooser_label.setStyleSheet(f"color:{C.TEXT_SOFT};")
+        chooser_row.addWidget(chooser_label)
+        self.file_chooser_combo = QComboBox()
+        self.file_chooser_combo.setFont(font(13, 400))
+        self.file_chooser_combo.addItem(
+            "Qt file dialog (reliable)", "qt"
+        )
+        self.file_chooser_combo.addItem(
+            "System portal (Folio on Omarchy)", "portal"
+        )
+        chooser_index = self.file_chooser_combo.findData(
+            file_chooser_choice()
+        )
+        self.file_chooser_combo.setCurrentIndex(
+            chooser_index if chooser_index >= 0 else 0
+        )
+        chooser_row.addWidget(self.file_chooser_combo, 1)
+        root.addLayout(chooser_row)
+
+        chooser_help = QLabel(
+            "The system portal follows Omarchy's file manager (Folio). If the "
+            "chooser opens on another workspace or does not appear, use the Qt "
+            "dialog."
+        )
+        chooser_help.setWordWrap(True)
+        chooser_help.setFont(font(12, 400))
+        chooser_help.setStyleSheet(f"color:{C.MUTED_DARK};")
+        root.addWidget(chooser_help)
+
         path_label = QLabel(str(store.path))
         path_label.setWordWrap(True)
         path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -2630,6 +2665,9 @@ class PreferencesDialog(QDialog):
         if ledger_mode and ledger_mode != ledger_window_mode():
             remember_ledger_window_mode(ledger_mode)
             self.changed_ledger_window = True
+        chooser = self.file_chooser_combo.currentData()
+        if chooser and chooser != file_chooser_choice():
+            remember_file_chooser(chooser)
         super().accept()
 
     def _backup_setup(self) -> None:

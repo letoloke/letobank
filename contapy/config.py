@@ -185,6 +185,30 @@ def remember_date_format(key: str, environ: dict[str, str] | None = None) -> Non
     _write(data, environ)
 
 
+FILE_CHOOSER_MODES = ("qt", "portal")
+DEFAULT_FILE_CHOOSER = "qt"
+
+
+def file_chooser_choice(
+    environ: dict[str, str] | None = None,
+) -> str:
+    """Which file dialog to use: the Qt dialog or the desktop portal."""
+    value = _read(environ).get("file_chooser")
+    if isinstance(value, str) and value in FILE_CHOOSER_MODES:
+        return value
+    return DEFAULT_FILE_CHOOSER
+
+
+def remember_file_chooser(
+    choice: str, environ: dict[str, str] | None = None
+) -> None:
+    data = _read(environ)
+    data["file_chooser"] = (
+        choice if choice in FILE_CHOOSER_MODES else DEFAULT_FILE_CHOOSER
+    )
+    _write(data, environ)
+
+
 def ledger_status_choice(environ: dict[str, str] | None = None) -> str:
     """The status filter applied when an account ledger opens."""
     value = _read(environ).get("ledger_status")

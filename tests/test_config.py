@@ -10,6 +10,7 @@ from contapy.config import (
     ACCOUNT_COLUMN_KEYS,
     CHART_STYLES,
     DEFAULT_FRAME_COLORS,
+    DEFAULT_FILE_CHOOSER,
     DEFAULT_LEDGER_STATUS,
     DEFAULT_LOAN_ALERT_DAYS,
     DEFAULT_SCHEDULED_COLUMNS,
@@ -26,6 +27,7 @@ from contapy.config import (
     custom_themes,
     date_format_choice,
     delete_custom_theme,
+    file_chooser_choice,
     font_family_choice,
     font_weight_choice,
     font_weights_choice,
@@ -41,6 +43,7 @@ from contapy.config import (
     remember_custom_theme,
     remember_database,
     remember_date_format,
+    remember_file_chooser,
     remember_font_family,
     remember_font_weight,
     remember_font_weights,
@@ -328,6 +331,13 @@ class ConfigTests(unittest.TestCase):
     def test_remember_date_format_round_trip(self) -> None:
         remember_date_format("dd/mm/yyyy", self.env)
         self.assertEqual(date_format_choice(self.env), "dd/mm/yyyy")
+
+    def test_file_chooser_defaults_to_qt_and_round_trips(self) -> None:
+        self.assertEqual(file_chooser_choice(self.env), DEFAULT_FILE_CHOOSER)
+        remember_file_chooser("portal", self.env)
+        self.assertEqual(file_chooser_choice(self.env), "portal")
+        remember_file_chooser("bogus", self.env)
+        self.assertEqual(file_chooser_choice(self.env), DEFAULT_FILE_CHOOSER)
 
     def test_invalid_saved_date_format_falls_back_to_default(self) -> None:
         config = config_path(self.env)
