@@ -417,6 +417,56 @@ END;
 KIND_LABELS = ["Bank", "Cash", "Credit card", "Loan", "Savings"]
 
 TRANSFER_TAG = "transfer"
+SOURCE_TAG_PREFIX = "src"
+
+
+def is_source_tag(tag: str) -> bool:
+    """Whether ``tag`` is one of the permanent ``src…`` import markers."""
+    return (
+        len(tag) > len(SOURCE_TAG_PREFIX)
+        and tag.casefold().startswith(SOURCE_TAG_PREFIX)
+    )
+
+
+def source_tags(tags: str) -> list[str]:
+    return [part for part in (tags or "").split() if is_source_tag(part)]
+
+
+def _dedupe_tags(parts: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for part in parts:
+        key = part.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(part)
+    return result
+
+
+def without_source_tags(tags: str) -> list[str]:
+    return [part for part in (tags or "").split() if not is_source_tag(part)]
+
+
+def with_source_tag(tags: str, source_tag: str) -> str:
+    """Add one import source tag, replacing any other ``src…`` marker."""
+    parts = without_source_tags(tags)
+    if source_tag:
+        parts.append(source_tag)
+    return " ".join(_dedupe_tags(parts)) if parts else ""
+
+
+def with_source_tags(previous: str, tags: str) -> str:
+    """Keep the source tags already stored on a transaction."""
+    preserved = source_tags(previous)
+    parts = without_source_tags(tags)
+    if not preserved:
+        preserved = source_tags(tags)
+    return (
+        " ".join(_dedupe_tags([*parts, *preserved]))
+        if parts or preserved
+        else ""
+    )
 
 
 def with_transfer_tag(tags: str) -> str:
@@ -3385,9 +3435,13 @@ class DataStore:
         *,
         apply_rules: bool = True,
         sync_uuid: str | None = None,
+        source_tag: str = "",
     ) -> int:
         if apply_rules and not draft.splits:
             draft = self.apply_rules(draft)
+        tags = draft.tags.strip()
+        if source_tag:
+            tags = with_source_tag(tags, source_tag)
         cleared = draft.reconciled or draft.cleared
         cur = self.conn.execute(
             "INSERT INTO transactions(account_id, date, payee, category_id, amount, memo, "
@@ -3407,11 +3461,7 @@ class DataStore:
                 1 if draft.voided else 0,
                 draft.payment.strip(),
                 draft.number.strip(),
-                (
-                    with_transfer_tag(draft.tags.strip())
-                    if draft.transfer_id
-                    else draft.tags.strip()
-                ),
+                (with_transfer_tag(tags) if draft.transfer_id else tags),
                 draft.transfer_id,
                 sync_uuid or uuid.uuid4().hex,
             ),
@@ -3430,6 +3480,14 @@ class DataStore:
         return group
 
     def update_transfer(self, transfer_id: str, draft: TransactionDraft, to_account_id: int) -> str:
+        current = self.conn.execute(
+            "SELECT tags FROM transactions WHERE transfer_id=? LIMIT 1",
+            (transfer_id,),
+        ).fetchone()
+        if current is not None:
+            draft.tags = with_source_tags(
+                str(current["tags"] or ""), draft.tags
+            )
         self.conn.execute("DELETE FROM transactions WHERE transfer_id=?", (transfer_id,))
         self._insert_transfer(draft, to_account_id, transfer_id)
         self.conn.commit()
@@ -3478,6 +3536,13 @@ class DataStore:
 
     def update_transaction(self, transaction_id: int, draft: TransactionDraft) -> None:
         cleared = draft.reconciled or draft.cleared
+        current = self.conn.execute(
+            "SELECT tags FROM transactions WHERE id=?", (transaction_id,)
+        ).fetchone()
+        tags = with_source_tags(
+            str(current["tags"] or "") if current is not None else "",
+            draft.tags.strip(),
+        )
         self.conn.execute(
             "UPDATE transactions SET account_id=?, date=?, payee=?, category_id=?, amount=?, "
             "memo=?, cleared=?, reconciled=?, remind=?, flagged=?, voided=?, payment=?, number=?, tags=? "
@@ -3496,7 +3561,7 @@ class DataStore:
                 1 if draft.voided else 0,
                 draft.payment.strip(),
                 draft.number.strip(),
-                draft.tags.strip(),
+                tags,
                 transaction_id,
             ),
         )
@@ -3615,25 +3680,48 @@ class DataStore:
             ("category_id", category_id),
             ("payment", payment),
             ("number", number),
-            ("tags", tags),
             ("memo", memo),
         ):
             if value is _UNCHANGED:
                 continue
             assignments.append(f"{column}=?")
             params.append(value.strip() if isinstance(value, str) else value)
-        if not assignments:
+        tags_requested = tags is not _UNCHANGED
+        previous_tags: dict[int, str] = {}
+        if tags_requested:
+            for start in range(0, len(transaction_ids), 500):
+                chunk = transaction_ids[start : start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                for row in self.conn.execute(
+                    f"SELECT id, tags FROM transactions "
+                    f"WHERE id IN ({placeholders})",
+                    chunk,
+                ):
+                    previous_tags[int(row["id"])] = str(row["tags"] or "")
+        if assignments:
+            for start in range(0, len(transaction_ids), 500):
+                chunk = transaction_ids[start : start + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                self.conn.execute(
+                    f"UPDATE transactions SET {', '.join(assignments)} "
+                    f"WHERE id IN ({placeholders})",
+                    (*params, *chunk),
+                )
+        if tags_requested:
+            requested = tags.strip() if isinstance(tags, str) else ""
+            for transaction_id in transaction_ids:
+                merged = with_source_tags(
+                    previous_tags.get(int(transaction_id), ""),
+                    requested,
+                )
+                self.conn.execute(
+                    "UPDATE transactions SET tags=? WHERE id=?",
+                    (merged, transaction_id),
+                )
+        if not assignments and not tags_requested:
             return
-        for start in range(0, len(transaction_ids), 500):
-            chunk = transaction_ids[start : start + 500]
-            placeholders = ",".join("?" for _ in chunk)
-            self.conn.execute(
-                f"UPDATE transactions SET {', '.join(assignments)} "
-                f"WHERE id IN ({placeholders})",
-                (*params, *chunk),
-            )
         self.conn.commit()
-        if tags is not _UNCHANGED:
+        if tags_requested:
             self._refresh_transfer_tags(transaction_ids)
         self._mark_modified(*transaction_ids)
 
@@ -4621,6 +4709,10 @@ class DataStore:
                 new_tags = DataStore._merge_tags(current, values.tags)
             else:
                 new_tags = values.tags if not current else None
+            if new_tags is not None:
+                new_tags = with_source_tags(
+                    str(row["tags"] or ""), new_tags
+                )
             if new_tags is not None and str(row["tags"] or "") != new_tags:
                 updates["tags"] = new_tags
         if values.memo:
@@ -4875,6 +4967,7 @@ class DataStore:
         skip_rows: set[int] | None = None,
         apply_rules: bool = True,
         invert_credit_card: bool = False,
+        source_tag: str = "",
     ) -> tuple[int, int, int]:
         """Import a CSV, auto-detecting English/Spanish bank header names.
 
@@ -4884,9 +4977,11 @@ class DataStore:
         already marked as duplicates; set ``apply_rules`` to false to import the
         raw rows without running the automatic assignment rules.
         ``invert_credit_card`` turns statement-style credit-card rows (charges
-        positive) into LetoBank's liability signs (charges negative). Returns
-        added, unreadable, duplicates.
+        positive) into LetoBank's liability signs (charges negative).
+        ``source_tag`` adds a permanent ``src…`` marker to every imported row.
+        Returns added, unreadable, duplicates.
         """
+        source_tag = source_tag.strip()
         plan = read_csv_plan(path)
         if mapping is not None:
             plan.mapping = mapping
@@ -4960,6 +5055,9 @@ class DataStore:
                 )
                 if apply_rules:
                     draft = self.apply_rules(draft)
+                tags = draft.tags.strip()
+                if source_tag:
+                    tags = with_source_tag(tags, source_tag)
                 self.conn.execute(
                     "INSERT INTO transactions(account_id, date, payee, category_id, amount, memo, "
                     "cleared, reconciled, remind, flagged, voided, payment, number, tags) "
@@ -4978,7 +5076,7 @@ class DataStore:
                         1 if draft.voided else 0,
                         draft.payment.strip(),
                         draft.number.strip(),
-                        draft.tags.strip(),
+                        tags,
                     ),
                 )
                 added += 1
@@ -5136,7 +5234,10 @@ class DataStore:
             }
         try:
             transaction_id = self.add_transaction(
-                draft, apply_rules=apply_rules, sync_uuid=sync_id
+                draft,
+                apply_rules=apply_rules,
+                sync_uuid=sync_id,
+                source_tag="srcLetoBankGO",
             )
         except sqlite3.IntegrityError:
             # Two phone batches raced on the same uuid; the other one won.

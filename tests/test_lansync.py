@@ -64,6 +64,11 @@ class SyncStoreTests(unittest.TestCase):
         self.assertIn(result["id"], self.store.session_go_ids)
         self.assertNotIn(result["id"], self.store.session_modified_ids)
 
+    def test_ingested_rows_get_the_go_source_tag(self) -> None:
+        result = self.store.ingest_sync_transactions([txn()])[0]
+        row = self.store.transaction(result["id"])
+        self.assertEqual(row.tags, "coffee srcLetoBankGO")
+
     def test_insert_then_retry_is_idempotent(self) -> None:
         first = self.store.ingest_sync_transactions([txn()])
         self.assertEqual(first[0]["status"], "inserted")
@@ -82,7 +87,7 @@ class SyncStoreTests(unittest.TestCase):
         self.assertEqual(row["uuid"], "phone-0001")
         self.assertAlmostEqual(row["amount"], -85.5)
         self.assertEqual(row["payee"], "Coffee shop")
-        self.assertEqual(row["tags"], "coffee")
+        self.assertEqual(row["tags"], "coffee srcLetoBankGO")
         self.assertEqual(row["cleared"], 1)
         self.assertEqual(
             self.store.transaction_uuid(result["id"]), "phone-0001"

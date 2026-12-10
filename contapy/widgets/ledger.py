@@ -2961,6 +2961,7 @@ class LedgerWindow(QMainWindow):
                 path,
                 self.account_id,
                 self,
+                source_tag="srcCSV",
             )
         except Exception as exc:
             QMessageBox.warning(self, "Import failed", str(exc))
@@ -2986,6 +2987,7 @@ class LedgerWindow(QMainWindow):
                 mapping=dialog.current_mapping(),
                 skip_rows=dialog.skip_row_indexes(),
                 apply_rules=dialog.apply_rules(),
+                source_tag="srcCSV",
             )
         except Exception as exc:
             QMessageBox.warning(

@@ -938,7 +938,8 @@ class TransactionDialog(QDialog):
         self.tags_row = self._field_row(
             "Tags",
             self.tags_combo,
-            "Tags separated by spaces, e.g. work travel.",
+            "Tags separated by spaces, e.g. work travel. Tags starting "
+            "with src are permanent import markers.",
         )
         root.addWidget(self.tags_row)
 
@@ -2020,7 +2021,8 @@ class BulkEditDialog(QDialog):
         self.tags_mode.addItem("Add to", "add")
         self.tags_mode.setFixedWidth(108)
         self.tags_mode.setToolTip(
-            "Set replaces the current tags; Add appends this text to them."
+            "Set replaces the current tags; Add appends this text to them. "
+            "Tags starting with src are preserved."
         )
         self.tags_mode.currentIndexChanged.connect(self._update_mixed_labels)
         tags_layout.addWidget(self.tags_mode)
