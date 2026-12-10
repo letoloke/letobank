@@ -634,7 +634,7 @@ The demo figures are aligned to the reference: last 30 days **$167,248.99**, rec
 - **Transaction editor** — Expense/Income/Transfer tabs, payment mode, number, tags, status icons, type-to-search combos, split allocations, and Enter-to-save.
 - **Activity history** — a Markdown action log beside the database with **View Activity History** and **Save Activity History As…** in the File menu, flushed every five minutes.
 - **Startup database chooser** — before the main window opens, shows the full database path with **Start** and **Change…**. A missing or temporary path disables Start, and temporary databases are never remembered. **Change…** uses the file chooser selected in **Preferences → File chooser**.
-- **File chooser** — every file open/save dialog uses the configured chooser: **Qt file dialog** (default, reliable) or **System portal**. On Omarchy the system portal opens Folio; a Hyprland window rule keeps it on the regular workspace when a special workspace is open, and you can switch back to Qt if it does not appear. The portal is used for database open/save, imports, exports, chart images, setup backups and activity history.
+- **File chooser** — every file open/save dialog uses the configured chooser: **Qt file dialog** (default, reliable) or **System portal**. On Omarchy the system portal opens Folio; a Hyprland rule and event handler keep it on the regular workspace and temporarily close a special workspace so it is visible, and you can switch back to Qt if it does not appear. The portal is used for database open/save, imports, exports, chart images, setup backups and activity history.
 - **Import menu** — `Ctrl+I` opens a source picker for CSV, Airbnb, Booking, Banamex, Nubank and Mercado Pago imports; each main-window import writes a full pre-import backup and can be reverted from the same menu.
 - **CSV import** — automatic English/Spanish header detection, editable field mapping, remembered header profiles, mapped-row preview with sortable columns and per-row import checkboxes, multi-row selection with Space/Uncheck selected, optional automatic assignment rules, duplicate detection by memo, target-account selection, optional memo-to-payee fallback and session-only **NEW** badges on imported ledger rows.
 - **Airbnb import** — groups transactions by confirmation code, splits reservations into reservation, cleaning-fee and service-fee rows, reconciles each group to the source `Monto`, and includes the guest name in each memo.
@@ -779,11 +779,33 @@ Switch to **System portal** to use the desktop chooser; on Omarchy that is
 rule below; if it does not appear at all, switch back to Qt.
 
 On Omarchy, Folio's chooser can open on a special workspace (for example the
-Quake console) while it is open. Add this rule to
-`~/.config/hypr/hyprland.lua` to keep it on the regular workspace underneath:
+Quake console). If the special workspace is hidden, the chooser is hidden with
+it; if it is open, it is drawn over the regular workspace and still covers the
+chooser. Add this to `~/.config/hypr/hyprland.lua`:
 
 ```lua
+-- Keep the chooser on the regular workspace.
 o.window("folio-chooser", { workspace = "e+0" })
+
+-- Close a special workspace while the chooser is up, then restore it.
+local chooser_special = nil
+
+hl.on("window.open", function(w)
+  if w == nil or w.class ~= "folio-chooser" then return end
+  local special = hl.get_active_special_workspace()
+  if special == nil then return end
+  local name = special.name:gsub("^special:", "")
+  chooser_special = name
+  hl.dispatch(hl.dsp.workspace.toggle_special(name))
+end)
+
+hl.on("window.destroy", function(w)
+  if w == nil or w.class ~= "folio-chooser" then return end
+  if chooser_special == nil then return end
+  local name = chooser_special
+  chooser_special = nil
+  hl.dispatch(hl.dsp.workspace.toggle_special(name))
+end)
 ```
 
 Then reload Hyprland:
@@ -793,8 +815,9 @@ hyprctl reload
 hyprctl configerrors
 ```
 
-`e+0` means the open regular workspace, so the chooser appears where you are
-working instead of on the hidden special workspace.
+`e+0` means the open regular workspace. The event handlers hide an open special
+workspace only while the chooser is visible, so the chooser is not left behind
+the Quake console or scratchpad overlay.
 
 The chosen path is remembered in `~/.config/contapy/config.json` (honouring
 `XDG_CONFIG_HOME`, or `%APPDATA%\contapy\config.json` on Windows) and is used
