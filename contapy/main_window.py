@@ -18,7 +18,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QDialog,
-    QFileDialog,
     QLabel,
     QMainWindow,
     QMenu,
@@ -54,7 +53,7 @@ from .dates import set_date_format
 from .csv_io import combine_csv_documents
 from .db import DataStore
 from .paths import is_temporary_database
-from .portal import choose_file
+from .portal import choose_file, choose_files, save_file
 from .lansync import lan_ip
 from .mercadopago import (
     is_csv_export as is_mercadopago_csv_export,
@@ -1155,13 +1154,14 @@ class MainWindow(QMainWindow):
 
     def save_activity_history_as(self) -> None:
         self._flush_activity(notify=True)
-        path, _ = QFileDialog.getSaveFileName(
+        path = save_file(
             self,
             "Save activity history",
-            str(self.activity.path),
+            self.activity.path,
             "Markdown files (*.md);;All files (*)",
+            default_suffix=".md",
         )
-        if not path:
+        if path is None:
             return
         try:
             target = self.activity.save_as(path)
@@ -1182,20 +1182,22 @@ class MainWindow(QMainWindow):
             self,
             "Open database",
             self.store.path.parent,
+            "SQLite databases (*.db *.sqlite *.sqlite3);;All files (*)",
         )
         if path is not None:
             self.load_database(path)
 
     def save_database_as(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
+        path = save_file(
             self,
             "Save database as",
-            str(self.store.path),
+            self.store.path,
             "SQLite databases (*.db *.sqlite *.sqlite3);;All files (*)",
+            default_suffix=".db",
         )
-        if not path:
+        if path is None:
             return
-        target = Path(path).expanduser()
+        target = path.expanduser()
         if not target.suffix:
             target = target.with_name(target.name + ".db")
         if target.resolve() == self.store.path.resolve():
@@ -1300,15 +1302,15 @@ class MainWindow(QMainWindow):
         self.import_menu.popup(QCursor.pos())
 
     def import_csv(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(
+        paths = choose_files(
             self,
             "Import transactions — select one or more CSV files",
-            "",
+            Path.home(),
             "CSV files (*.csv);;All files (*)",
         )
         if not paths:
             return
-        self._import_csv_documents([Path(path) for path in paths])
+        self._import_csv_documents(paths)
 
     def _documents_label(self, documents: list[Path], provider: str) -> str:
         if len(documents) == 1:
@@ -1371,15 +1373,14 @@ class MainWindow(QMainWindow):
         )
 
     def import_airbnb(self) -> None:
-        selected, _ = QFileDialog.getOpenFileNames(
+        documents = choose_files(
             self,
             "Import from Airbnb — select one or more exports",
-            "",
+            Path.home(),
             "Airbnb exports (*.csv);;All files (*)",
         )
-        if not selected:
+        if not documents:
             return
-        documents = [Path(path) for path in selected]
         with tempfile.TemporaryDirectory(prefix="contapy-airbnb-") as folder:
             root = Path(folder)
             converted: list[Path] = []
@@ -1411,24 +1412,22 @@ class MainWindow(QMainWindow):
             )
 
     def import_booking(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
+        booking_source = choose_file(
             self,
             "Import from Booking — payouts",
-            "",
+            Path.home(),
             "Booking exports (*.csv);;All files (*)",
         )
-        if not path:
+        if booking_source is None:
             return
-        booking_source = Path(path)
-        path, _ = QFileDialog.getOpenFileName(
+        sabee_source = choose_file(
             self,
             "Import from Booking — Sabee reservations",
-            "",
+            Path.home(),
             "Sabee exports (*.csv);;All files (*)",
         )
-        if not path:
+        if sabee_source is None:
             return
-        sabee_source = Path(path)
         with tempfile.TemporaryDirectory(prefix="contapy-booking-") as folder:
             target = Path(folder) / f"{booking_source.stem}_booking.csv"
             try:
@@ -1448,15 +1447,14 @@ class MainWindow(QMainWindow):
             )
 
     def import_banamex(self) -> None:
-        selected, _ = QFileDialog.getOpenFileNames(
+        documents = choose_files(
             self,
             "Import from Banamex — select one or more statements",
-            "",
+            Path.home(),
             "Banamex statements (*.html *.htm);;All files (*)",
         )
-        if not selected:
+        if not documents:
             return
-        documents = [Path(path) for path in selected]
         with tempfile.TemporaryDirectory(prefix="contapy-banamex-") as folder:
             root = Path(folder)
             converted: list[Path] = []
@@ -1494,15 +1492,14 @@ class MainWindow(QMainWindow):
             )
 
     def import_nubank(self) -> None:
-        selected, _ = QFileDialog.getOpenFileNames(
+        documents = choose_files(
             self,
             "Import from Nubank — select one or more credit-card statements",
-            "",
+            Path.home(),
             "Nubank statements (*.pdf);;All files (*)",
         )
-        if not selected:
+        if not documents:
             return
-        documents = [Path(path) for path in selected]
         with tempfile.TemporaryDirectory(prefix="contapy-nubank-") as folder:
             root = Path(folder)
             converted: list[Path] = []
@@ -1560,16 +1557,15 @@ class MainWindow(QMainWindow):
             )
 
     def import_mercadopago(self) -> None:
-        selected, _ = QFileDialog.getOpenFileNames(
+        documents = choose_files(
             self,
             "Import from Mercado Pago — select one or more files",
-            "",
+            Path.home(),
             "Mercado Pago files (*.pdf *.csv);;"
             "PDF statements (*.pdf);;CSV exports (*.csv);;All files (*)",
         )
-        if not selected:
+        if not documents:
             return
-        documents = [Path(path) for path in selected]
         with tempfile.TemporaryDirectory(prefix="contapy-mercadopago-") as folder:
             root = Path(folder)
             converted: list[Path] = []
@@ -1825,10 +1821,14 @@ class MainWindow(QMainWindow):
         )
 
     def export_csv(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export transactions", "contapy-export.csv", "CSV files (*.csv)"
+        path = save_file(
+            self,
+            "Export transactions",
+            "contapy-export.csv",
+            "CSV files (*.csv)",
+            default_suffix=".csv",
         )
-        if not path:
+        if path is None:
             return
         count = self.store.export_csv(path)
         self._record_activity(

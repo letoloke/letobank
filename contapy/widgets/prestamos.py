@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtGui import QColor
@@ -14,7 +15,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
-    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -45,6 +45,7 @@ from ..db import DataStore
 from ..loan_contract import LoanContract, read_contract_pdf
 from ..models import Loan, LoanInstallment, LoanPayment
 from ..money import money
+from ..portal import choose_file
 from ..prestamos import (
     add_months,
     build_schedule,
@@ -1580,13 +1581,13 @@ class LoansDialog(QDialog):
             self._reload()
 
     def _import_contract(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
+        path = choose_file(
             self,
             "Import Mercado Pago loan contract",
-            "",
+            Path.home(),
             "PDF files (*.pdf);;All files (*)",
         )
-        if not path:
+        if path is None:
             return
         try:
             contract = read_contract_pdf(path)

@@ -42,7 +42,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
-    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -116,6 +115,7 @@ from ..models import (
     ordered_categories,
 )
 from ..money import friendly_date, money
+from ..portal import save_file
 from ..search_text import fold_search
 from ..theme import (
     C,
@@ -2526,13 +2526,14 @@ class PreferencesDialog(QDialog):
         default = (
             Path.home() / f"letobank-setup-{date.today().isoformat()}.zip"
         )
-        path, _ = QFileDialog.getSaveFileName(
+        path = save_file(
             self,
             "Back up LetoBank setup",
-            str(default),
+            default,
             "Zip archives (*.zip)",
+            default_suffix=".zip",
         )
-        if not path:
+        if path is None:
             return
         try:
             self.backed_up_path = backup_setup(self.store, path)

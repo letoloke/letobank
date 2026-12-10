@@ -33,25 +33,15 @@ def _should_use_portal() -> bool:
     return "offscreen" not in platform
 
 
-def _qt_open_file(
+def _portal_choose(
     parent: QWidget | None,
     title: str,
     start: Path,
-) -> Path | None:
-    path, _ = QFileDialog.getOpenFileName(
-        parent,
-        title,
-        str(start),
-        "SQLite databases (*.db *.sqlite *.sqlite3);;All files (*)",
-    )
-    return Path(path) if path else None
-
-
-def _portal_open_file(
-    parent: QWidget | None,
-    title: str,
-    start: Path,
-) -> Path | None:
+    *,
+    multiple: bool = False,
+    save: bool = False,
+    suggested_name: str = "",
+) -> list[Path]:
     try:
         from PySide6.QtDBus import QDBusConnection, QDBusMessage
     except ImportError as exc:
@@ -71,16 +61,18 @@ def _portal_open_file(
         PORTAL_SERVICE,
         PORTAL_PATH,
         FILE_CHOOSER,
-        "OpenFile",
+        "SaveFile" if save else "OpenFile",
     )
     options: dict[str, object] = {
         "handle_token": token,
-        "multiple": False,
+        "multiple": multiple,
         "directory": False,
         "modal": True,
-        "accept_label": "Open",
+        "accept_label": "Save" if save else "Open",
         "current_folder": QByteArray((str(start) + "\0").encode()),
     }
+    if save and suggested_name:
+        options["current_name"] = suggested_name
     message.setArguments(["", title, options])
     reply = bus.call(message)
     if reply.type() == QDBusMessage.MessageType.ErrorMessage:
@@ -132,37 +124,105 @@ def _portal_open_file(
                     PORTAL_SERVICE, handle, REQUEST, "Close"
                 )
             )
-        return None
+        return []
 
     results = result.get("results") or {}
     if not isinstance(results, dict):
-        return None
+        return []
     uris = results.get("uris") or []
     if hasattr(uris, "value") and not isinstance(uris, (str, bytes)):
         uris = uris.value()
     if isinstance(uris, str):
         uris = [uris]
-    if not uris:
-        return None
-    uri = uris[0]
-    if hasattr(uri, "toString"):
-        uri = uri.toString()
-    elif hasattr(uri, "value"):
-        uri = uri.value()
-    path = QUrl(str(uri)).toLocalFile()
-    return Path(path) if path else None
+    paths: list[Path] = []
+    for uri in uris:
+        if hasattr(uri, "toString"):
+            uri = uri.toString()
+        elif hasattr(uri, "value"):
+            uri = uri.value()
+        local = QUrl(str(uri)).toLocalFile()
+        if local:
+            paths.append(Path(local))
+    return paths
 
 
 def choose_file(
     parent: QWidget | None,
     title: str,
     start: str | Path,
+    filters: str = "All files (*)",
 ) -> Path | None:
-    """Open a file chooser, preferring the desktop's portal backend."""
+    """Open one file, preferring the desktop's portal backend."""
     start_path = Path(start).expanduser()
     if _should_use_portal():
         try:
-            return _portal_open_file(parent, title, start_path)
+            paths = _portal_choose(parent, title, start_path)
+            return paths[0] if paths else None
         except _PortalUnavailable:
             pass
-    return _qt_open_file(parent, title, start_path)
+    path, _ = QFileDialog.getOpenFileName(
+        parent, title, str(start_path), filters
+    )
+    return Path(path) if path else None
+
+
+def choose_files(
+    parent: QWidget | None,
+    title: str,
+    start: str | Path,
+    filters: str = "All files (*)",
+) -> list[Path]:
+    """Open one or more files, preferring the desktop's portal backend."""
+    start_path = Path(start).expanduser()
+    if _should_use_portal():
+        try:
+            return _portal_choose(
+                parent, title, start_path, multiple=True
+            )
+        except _PortalUnavailable:
+            pass
+    paths, _ = QFileDialog.getOpenFileNames(
+        parent, title, str(start_path), filters
+    )
+    return [Path(path) for path in paths]
+
+
+def save_file(
+    parent: QWidget | None,
+    title: str,
+    suggested: str | Path,
+    filters: str = "All files (*)",
+    default_suffix: str = "",
+) -> Path | None:
+    """Choose a save path, preferring the desktop's portal backend."""
+    suggested_path = Path(suggested).expanduser()
+    start = suggested_path.parent
+    if not start.is_dir():
+        start = Path.home()
+    if _should_use_portal():
+        try:
+            paths = _portal_choose(
+                parent,
+                title,
+                start,
+                save=True,
+                suggested_name=suggested_path.name,
+            )
+        except _PortalUnavailable:
+            paths = []
+        else:
+            if not paths:
+                return None
+            target = paths[0]
+            if default_suffix and not target.suffix:
+                target = target.with_name(target.name + default_suffix)
+            return target
+    path, _ = QFileDialog.getSaveFileName(
+        parent, title, str(suggested_path), filters
+    )
+    if not path:
+        return None
+    target = Path(path)
+    if default_suffix and not target.suffix:
+        target = target.with_name(target.name + default_suffix)
+    return target

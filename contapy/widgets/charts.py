@@ -8,7 +8,6 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
     QComboBox,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -20,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from ..models import MonthFlow, Slice
 from ..money import money, money_short
+from ..portal import save_file
 from ..theme import C, chart_color, font, terminal_theme
 from .icons import IconButton, draw_gear
 from .rounded_frame import RoundedFrame
@@ -216,12 +216,16 @@ class ChartCard(QWidget):
 
     def _save_image(self) -> None:
         suggested = self.title.lower().replace(" / ", "-").replace(" ", "-").replace("&", "and")
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Save chart image", f"{suggested}.png", "PNG image (*.png)"
+        path = save_file(
+            self,
+            "Save chart image",
+            f"{suggested}.png",
+            "PNG image (*.png)",
+            default_suffix=".png",
         )
         if path:
             pixmap = self.content.grab()
-            pixmap.save(path, "PNG")
+            pixmap.save(str(path), "PNG")
 
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)

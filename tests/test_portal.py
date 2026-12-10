@@ -9,7 +9,7 @@ from unittest import mock
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from contapy.portal import _should_use_portal, choose_file
+from contapy.portal import _should_use_portal, choose_file, choose_files, save_file
 
 
 class PortalChooserTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class PortalChooserTests(unittest.TestCase):
         with mock.patch(
             "contapy.portal._should_use_portal", return_value=True
         ), mock.patch(
-            "contapy.portal._portal_open_file", return_value=chosen
+            "contapy.portal._portal_choose", return_value=[chosen]
         ) as portal:
             self.assertEqual(
                 choose_file(None, "Choose", Path.home()), chosen
@@ -49,6 +49,52 @@ class PortalChooserTests(unittest.TestCase):
         ):
             self.assertEqual(
                 choose_file(None, "Choose", Path.home()), Path(chosen)
+            )
+
+    def test_choose_files_uses_the_portal_when_available(self) -> None:
+        chosen = [Path("/tmp/one.csv"), Path("/tmp/two.csv")]
+        with mock.patch(
+            "contapy.portal._should_use_portal", return_value=True
+        ), mock.patch(
+            "contapy.portal._portal_choose", return_value=chosen
+        ) as portal:
+            self.assertEqual(
+                choose_files(None, "Choose", Path.home()), chosen
+            )
+            portal.assert_called_once()
+
+    def test_save_file_uses_the_portal_and_adds_a_suffix(self) -> None:
+        with mock.patch(
+            "contapy.portal._should_use_portal", return_value=True
+        ), mock.patch(
+            "contapy.portal._portal_choose",
+            return_value=[Path("/tmp/export")],
+        ):
+            self.assertEqual(
+                save_file(
+                    None,
+                    "Save",
+                    "export.csv",
+                    default_suffix=".csv",
+                ),
+                Path("/tmp/export.csv"),
+            )
+
+    def test_save_file_falls_back_and_adds_a_suffix(self) -> None:
+        with mock.patch(
+            "contapy.portal._should_use_portal", return_value=False
+        ), mock.patch(
+            "contapy.portal.QFileDialog.getSaveFileName",
+            return_value=("/tmp/export", ""),
+        ):
+            self.assertEqual(
+                save_file(
+                    None,
+                    "Save",
+                    "export.csv",
+                    default_suffix=".csv",
+                ),
+                Path("/tmp/export.csv"),
             )
 
 

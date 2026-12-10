@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
@@ -18,7 +19,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
-    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 
 from ..db import DataStore
 from ..models import Rule, RuleCondition, Template, ordered_categories
+from ..portal import choose_file
 from ..search_text import fold_search
 from ..theme import C, font, radius, terminal_theme
 from ..xhb_rules import import_xhb_rules
@@ -1399,13 +1400,13 @@ class RulesDialog(QDialog):
 
     def import_homebank(self) -> None:
         """Import the automatic assignments stored in a HomeBank .xhb wallet."""
-        path, _selected = QFileDialog.getOpenFileName(
+        path = choose_file(
             self,
             "Import HomeBank rules",
-            "",
+            Path.home(),
             "HomeBank wallet (*.xhb);;All files (*)",
         )
-        if not path:
+        if path is None:
             return
         try:
             result = import_xhb_rules(self.store, path)

@@ -32,7 +32,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QDialog,
-    QFileDialog,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -55,6 +54,7 @@ from ..dates import format_date
 from ..db import DataStore
 from ..models import Account, Balance, SplitDraft, TransactionDraft, TransactionRow
 from ..money import money
+from ..portal import choose_file, save_file
 from ..search_text import fold_search
 from ..theme import C, font, terminal_theme
 from .dialogs import BulkEditDialog, DateRangeDialog, TransactionDialog
@@ -2680,10 +2680,13 @@ class LedgerWindow(QMainWindow):
         self._show_hint(f"Pasted {len(new_ids)} transaction(s)")
 
     def import_csv(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Import transactions", "", "CSV files (*.csv);;All files (*)"
+        path = choose_file(
+            self,
+            "Import transactions",
+            Path.home(),
+            "CSV files (*.csv);;All files (*)",
         )
-        if not path:
+        if path is None:
             return
         try:
             dialog = CsvImportDialog(
@@ -2750,10 +2753,14 @@ class LedgerWindow(QMainWindow):
         )
 
     def export_csv(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export transactions", "contapy-export.csv", "CSV files (*.csv)"
+        path = save_file(
+            self,
+            "Export transactions",
+            "contapy-export.csv",
+            "CSV files (*.csv)",
+            default_suffix=".csv",
         )
-        if not path:
+        if path is None:
             return
         count = self.store.export_csv(path)
         self._show_message("Export finished", f"Exported {count} transactions.")

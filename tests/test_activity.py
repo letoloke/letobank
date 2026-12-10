@@ -110,8 +110,8 @@ class ActivityMenuTests(unittest.TestCase):
         try:
             target = folder / "saved-as.db"
             with mock.patch(
-                "contapy.main_window.QFileDialog.getSaveFileName",
-                return_value=(str(target), "SQLite databases (*.db)"),
+                "contapy.main_window.save_file",
+                return_value=target,
             ):
                 with mock.patch("contapy.main_window.remember_database"):
                     window.save_database_as()
@@ -152,8 +152,8 @@ class ActivityMenuTests(unittest.TestCase):
 
             target = folder / "saved-activity.md"
             with mock.patch(
-                "contapy.main_window.QFileDialog.getSaveFileName",
-                return_value=(str(target), "Markdown files (*.md)"),
+                "contapy.main_window.save_file",
+                return_value=target,
             ):
                 window.save_activity_history_as()
             self.assertTrue(target.exists())
