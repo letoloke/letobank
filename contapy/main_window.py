@@ -1569,6 +1569,7 @@ class MainWindow(QMainWindow):
         with tempfile.TemporaryDirectory(prefix="contapy-mercadopago-") as folder:
             root = Path(folder)
             converted: list[Path] = []
+            skipped_files: list[str] = []
             pdf_count = 0
             csv_count = 0
             standard_count = 0
@@ -1598,13 +1599,26 @@ class MainWindow(QMainWindow):
                         csv_settled += settled
                         converted.append(target)
                     else:
-                        pdf_count += 1
                         _written, dropped, year = transform_mercadopago(
                             source, target
                         )
+                        pdf_count += 1
                         skipped += dropped
                         years.add(year)
                         converted.append(target)
+                except ValueError as exc:
+                    if (
+                        source.suffix.lower() == ".pdf"
+                        and "No transactions were found" in str(exc)
+                    ):
+                        skipped_files.append(source.name)
+                        continue
+                    QMessageBox.warning(
+                        self,
+                        "Mercado Pago import failed",
+                        f"{source.name}\n\n{exc}",
+                    )
+                    return
                 except Exception as exc:  # pragma: no cover - shown to user
                     QMessageBox.warning(
                         self,
@@ -1612,6 +1626,22 @@ class MainWindow(QMainWindow):
                         f"{source.name}\n\n{exc}",
                     )
                     return
+
+            if not converted:
+                QMessageBox.warning(
+                    self,
+                    "Mercado Pago import",
+                    "No Mercado Pago transactions were found in:\n\n"
+                    + "\n".join(skipped_files or [doc.name for doc in documents]),
+                )
+                return
+            if skipped_files:
+                QMessageBox.information(
+                    self,
+                    "Mercado Pago import",
+                    "Skipped files that do not contain Mercado Pago "
+                    "transactions:\n\n" + "\n".join(skipped_files),
+                )
 
             if len(documents) == 1:
                 if pdf_count:
@@ -1646,6 +1676,8 @@ class MainWindow(QMainWindow):
                     parts.append(f"{skipped} invalid row(s) ignored")
                 else:
                     parts.append(f"{skipped} row(s) ignored")
+            if skipped_files:
+                parts.append(f"{len(skipped_files)} file(s) skipped")
 
             self._import_transformed_documents(
                 converted,

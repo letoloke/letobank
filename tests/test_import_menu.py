@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -178,5 +179,61 @@ class ImportMenuTests(unittest.TestCase):
             self.assertEqual(
                 len(list(import_backup_dir(store.path).glob("*.db"))), 1
             )
+        finally:
+            window.close()
+
+    def test_mercadopago_skips_pdfs_without_transactions(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        store = DataStore(folder / "mp.db", seed=False)
+        store.add_account("MercadoALMA", "Bank", 0)
+        pdf = folder / "contract.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        csv = folder / "MercadoPago-2026-12-01.csv"
+        csv.write_text("TRANSACTION_DATE,TRANSACTION_AMOUNT\n", encoding="utf-8")
+        window = MainWindow(store)
+        captured: dict[str, object] = {}
+
+        def fake_csv(source, target):
+            Path(target).write_text(
+                "Fecha,Importe,Memo\n2026-12-01,10.00,Test\n",
+                encoding="utf-8",
+            )
+            return 1, 0, Decimal("10"), Decimal("10")
+
+        def fake_import(converted, **kwargs):
+            captured["converted"] = converted
+            captured["note"] = kwargs.get("note", "")
+
+        try:
+            with mock.patch(
+                "contapy.main_window.choose_files",
+                return_value=[pdf, csv],
+            ), mock.patch(
+                "contapy.main_window.transform_mercadopago",
+                side_effect=ValueError(
+                    "No transactions were found in this Mercado Pago "
+                    "statement."
+                ),
+            ), mock.patch(
+                "contapy.main_window.is_mercadopago_csv_export",
+                return_value=True,
+            ), mock.patch(
+                "contapy.main_window.transform_mercadopago_csv",
+                side_effect=fake_csv,
+            ), mock.patch.object(
+                window, "_import_transformed_documents", side_effect=fake_import
+            ), mock.patch(
+                "contapy.main_window.QMessageBox.information"
+            ) as information, mock.patch(
+                "contapy.main_window.QMessageBox.warning"
+            ) as warning:
+                window.import_mercadopago()
+
+            self.assertEqual(len(captured["converted"]), 1)
+            self.assertIn("1 file(s) skipped", captured["note"])
+            self.assertEqual(information.call_count, 1)
+            self.assertEqual(warning.call_count, 0)
         finally:
             window.close()
