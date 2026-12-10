@@ -4776,6 +4776,10 @@ SHORTCUT_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
                 "Alt+V",
                 "Void the highlighted exact-amount matches and reconcile the selected rows",
             ),
+            (
+                "Alt+H",
+                "Highlight read-only subsets matching the selected row within ±7 days",
+            ),
             ("Ctrl+W / Esc", "Close the ledger"),
         ],
     ),

@@ -41,6 +41,7 @@ from contapy.widgets.ledger import (
     category_text_color,
     date_bounds,
     exact_amount_ids,
+    matching_subset_ids,
 )
 
 
@@ -1391,6 +1392,38 @@ class LedgerHintTests(unittest.TestCase):
         self.window.table.clearSelection()
         self.assertNotIn("Alt+V", self.window.keyboard_hint.text())
 
+    def test_selecting_one_row_highlights_matching_subsets_read_only(
+        self,
+    ) -> None:
+        by_amount = {row.amount: row.id for row in self.window.model.rows}
+        target_id = by_amount[-1_000.0]
+        before = {
+            row.id: (row.amount, row.voided, row.cleared, row.reconciled)
+            for row in self.store.ledger_rows(self.window.account_id)
+        }
+
+        self.window.status_combo.setCurrentIndex(0)
+        self.window._select_ids([target_id])
+        self.window._refresh_matching_highlight()
+
+        self.assertEqual(
+            self.window._matching_ids,
+            {by_amount[-400.0], by_amount[-600.0]},
+        )
+        self.assertFalse(self.window.act_void_highlighted.isEnabled())
+        hint = self.window.keyboard_hint.text()
+        self.assertIn("2 matching transactions", hint)
+        self.assertIn("read-only", hint)
+        after = {
+            row.id: (row.amount, row.voided, row.cleared, row.reconciled)
+            for row in self.store.ledger_rows(self.window.account_id)
+        }
+        self.assertEqual(before, after)
+
+        self.window.act_highlight_matches.setChecked(False)
+        self.window._toggle_highlight_matches()
+        self.assertEqual(self.window._matching_ids, set())
+
     def test_amount_search_filters_signed_amounts_and_ranges(self) -> None:
         self.window.search_edit.setText("amount:-400")
         self.assertEqual(
@@ -1678,6 +1711,54 @@ class ExactAmountTests(unittest.TestCase):
     def test_no_exact_match_means_no_highlight(self) -> None:
         rows = [row(1, -400), row(2, -600), row(3, -999.99)]
         self.assertEqual(exact_amount_ids(rows, {1, 2}, -1_000), [])
+
+
+class MatchingSubsetTests(unittest.TestCase):
+    @staticmethod
+    def dated(row_id: int, amount: float, day: str) -> TransactionRow:
+        item = row(row_id, amount)
+        item.date = day
+        return item
+
+    def test_finds_every_subset_within_the_window(self) -> None:
+        rows = [
+            self.dated(1, -1_000, "2026-02-14"),
+            self.dated(2, -400, "2026-02-10"),
+            self.dated(3, -600, "2026-02-17"),
+            self.dated(4, -1_000, "2026-02-14"),
+            self.dated(5, -300, "2026-02-20"),
+            self.dated(6, -700, "2026-02-08"),
+            self.dated(7, -1_000, "2026-02-22"),
+        ]
+        result = matching_subset_ids(rows, 1)
+
+        self.assertEqual(result.ids, frozenset({2, 3, 4, 5, 6}))
+        self.assertEqual(result.subset_count, 3)
+        self.assertFalse(result.truncated)
+
+    def test_window_is_inclusive_at_seven_days(self) -> None:
+        rows = [
+            self.dated(1, -1_000, "2026-02-14"),
+            self.dated(2, -1_000, "2026-02-07"),
+            self.dated(3, -1_000, "2026-02-21"),
+            self.dated(4, -1_000, "2026-02-06"),
+            self.dated(5, -1_000, "2026-02-22"),
+        ]
+        result = matching_subset_ids(rows, 1)
+
+        self.assertEqual(result.ids, frozenset({2, 3}))
+        self.assertEqual(result.subset_count, 2)
+
+    def test_returns_nothing_when_no_subset_matches(self) -> None:
+        rows = [
+            self.dated(1, -1_000, "2026-02-14"),
+            self.dated(2, -400, "2026-02-12"),
+            self.dated(3, -599.99, "2026-02-16"),
+        ]
+        result = matching_subset_ids(rows, 1)
+
+        self.assertEqual(result.ids, frozenset())
+        self.assertEqual(result.subset_count, 0)
 
 
 if __name__ == "__main__":

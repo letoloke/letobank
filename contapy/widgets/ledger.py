@@ -288,6 +288,98 @@ def exact_amount_ids(
     ]
 
 
+@dataclass(frozen=True)
+class MatchingSubsets:
+    """Transactions that participate in a subset matching a target amount."""
+
+    ids: frozenset[int]
+    subset_count: int
+    truncated: bool = False
+
+
+def matching_subset_ids(
+    rows: list[TransactionRow],
+    target_id: int,
+    window_days: int = 7,
+    *,
+    max_subsets: int = 50,
+    max_nodes: int = 200_000,
+) -> MatchingSubsets:
+    """Find subsets of transactions whose amounts sum to the target amount.
+
+    Candidates must be within ``window_days`` of the target date, inclusive.
+    The search is read-only and returns the union of every matching subset.
+    """
+    target = next((row for row in rows if row.id == target_id), None)
+    if target is None:
+        return MatchingSubsets(frozenset(), 0)
+    try:
+        target_day = date.fromisoformat(target.date)
+    except (TypeError, ValueError):
+        return MatchingSubsets(frozenset(), 0)
+    target_cents = int(round(target.amount * 100))
+    candidates: list[tuple[int, int, int]] = []
+    for row in rows:
+        if row.id == target_id or row.is_split_child:
+            continue
+        try:
+            row_day = date.fromisoformat(row.date)
+        except (TypeError, ValueError):
+            continue
+        distance = abs((row_day - target_day).days)
+        if distance > window_days:
+            continue
+        amount = int(round(row.amount * 100))
+        if amount == 0:
+            continue
+        candidates.append((amount, row.id, distance))
+    candidates.sort(key=lambda item: (-abs(item[0]), item[2], item[1]))
+    amounts = [item[0] for item in candidates]
+    ids = [item[1] for item in candidates]
+    count = len(amounts)
+    suffix_max = [0] * (count + 1)
+    suffix_min = [0] * (count + 1)
+    for index in range(count - 1, -1, -1):
+        amount = amounts[index]
+        suffix_max[index] = suffix_max[index + 1] + max(amount, 0)
+        suffix_min[index] = suffix_min[index + 1] + min(amount, 0)
+
+    matched: set[int] = set()
+    chosen: list[int] = []
+    subsets = 0
+    nodes = 0
+    stopped = False
+
+    def search(index: int, remaining: int) -> None:
+        nonlocal subsets, nodes, stopped
+        if stopped:
+            return
+        if remaining == 0 and chosen:
+            matched.update(chosen)
+            subsets += 1
+            if subsets >= max_subsets:
+                stopped = True
+            return
+        if index >= count:
+            return
+        nodes += 1
+        if nodes > max_nodes:
+            stopped = True
+            return
+        if remaining > suffix_max[index] or remaining < suffix_min[index]:
+            return
+        amount = amounts[index]
+        chosen.append(ids[index])
+        search(index + 1, remaining - amount)
+        chosen.pop()
+        if stopped:
+            return
+        search(index + 1, remaining)
+
+    search(0, target_cents)
+    return MatchingSubsets(frozenset(matched), subsets, stopped)
+
+
 def date_bounds(
     period: str, custom: tuple[date, date] | None = None
 ) -> tuple[date | None, date | None]:
@@ -435,6 +527,7 @@ class LedgerDelegate(QStyledItemDelegate):
         self._small_font = font(12, 400)
         self._badge_font = font(10, 600)
         self.highlight_ids: set[int] = set()
+        self.matching_ids: set[int] = set()
         self.recent_ids: set[int] = set()
         self.modified_ids: set[int] = set()
         self.go_ids: set[int] = set()
@@ -458,6 +551,11 @@ class LedgerDelegate(QStyledItemDelegate):
             and not row.is_split_child
             and row.id in self.highlight_ids
         )
+        matching = (
+            not selected
+            and not row.is_split_child
+            and row.id in self.matching_ids
+        )
         recent = not row.is_split_child and row.id in self.recent_ids
         modified = not row.is_split_child and row.id in self.modified_ids
         go_import = not row.is_split_child and row.id in self.go_ids
@@ -469,6 +567,14 @@ class LedgerDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.fillRect(rect, bg)
+        if matching:
+            tint = QColor(C.INFO)
+            tint.setAlpha(42)
+            painter.fillRect(rect, tint)
+            painter.fillRect(
+                QRectF(rect.left(), rect.top(), 3, rect.height()),
+                QColor(C.INFO),
+            )
         if highlighted:
             tint = QColor(C.ACCENT)
             tint.setAlpha(52)
@@ -889,7 +995,12 @@ class LedgerWindow(QMainWindow):
         self._highlight_ids: set[int] = set()
         self._highlight_live_ids: set[int] = set()
         self._highlight_voided_ids: set[int] = set()
+        self._matching_ids: set[int] = set()
         self._suspend_highlight = False
+        self._match_timer = QTimer(self)
+        self._match_timer.setSingleShot(True)
+        self._match_timer.setInterval(120)
+        self._match_timer.timeout.connect(self._refresh_matching_highlight)
         self._undo_stack: list[_UndoEntry] = []
         self._sort_column = DATE
         self._sort_order = Qt.SortOrder.DescendingOrder
@@ -1049,6 +1160,14 @@ class LedgerWindow(QMainWindow):
         )
         self.act_void_highlighted.setEnabled(False)
         tools_menu.addAction(self.act_void_highlighted)
+        self.act_highlight_matches = self._action(
+            "Highlight Matching Transactions",
+            self._toggle_highlight_matches,
+            "Alt+H",
+        )
+        self.act_highlight_matches.setCheckable(True)
+        self.act_highlight_matches.setChecked(True)
+        tools_menu.addAction(self.act_highlight_matches)
 
         tools_menu.addSeparator()
         apply_menu = tools_menu.addMenu("Apply Rules")
@@ -1811,27 +1930,108 @@ class LedgerWindow(QMainWindow):
         self._update_buttons()
         self._refresh_highlight()
 
-    def _refresh_highlight(self) -> None:
-        """Highlight unselected amounts matching the selected total exactly."""
+    def _set_normal_hint(self) -> None:
+        hint = "↑↓ move · Enter open · Del delete"
+        if self._undo_stack:
+            hint += " · Ctrl+Z undo"
+        self.keyboard_hint.setText(hint)
+        self.keyboard_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
+
+    def _clear_alt_v_highlight(self) -> None:
+        self._highlight_ids = set()
+        self._highlight_live_ids = set()
+        self._highlight_voided_ids = set()
+        self.delegate.highlight_ids = set()
+        self.act_void_highlighted.setEnabled(False)
+        self.act_void_highlighted.setText(
+            "Void Highlighted & Reconcile Selected"
+        )
+
+    def _toggle_highlight_matches(self) -> None:
+        if not self.act_highlight_matches.isChecked():
+            self._match_timer.stop()
+            self._matching_ids = set()
+            self.delegate.matching_ids = set()
+        self._refresh_highlight()
+
+    def _refresh_matching_highlight(self) -> None:
+        if self._suspend_highlight:
+            return
         selected = self._selected_rows()
-        selected_live = [row for row in selected if not row.voided]
-        live_ids: set[int] = set()
-        voided_ids: set[int] = set()
-        if not (self._suspend_highlight or len(selected) < 2):
-            selected_ids = {row.id for row in selected}
-            selected_sum = sum(row.amount for row in selected_live)
-            parent_rows = [
-                row for row in self.model.rows if not row.is_split_child
-            ]
-            matches = exact_amount_ids(
-                parent_rows,
-                selected_ids,
-                selected_sum,
-                include_voided=True,
+        if (
+            len(selected) != 1
+            or not self.act_highlight_matches.isChecked()
+        ):
+            self._matching_ids = set()
+            self.delegate.matching_ids = set()
+            self.table.viewport().update()
+            self._set_normal_hint()
+            return
+        target = selected[0]
+        result = matching_subset_ids(self.model.rows, target.id)
+        self._matching_ids = set(result.ids)
+        self.delegate.matching_ids = self._matching_ids
+        self.table.viewport().update()
+        if result.ids:
+            transactions = (
+                "transaction"
+                if len(result.ids) == 1
+                else "transactions"
             )
-            by_id = {row.id: row for row in parent_rows}
-            live_ids = {row_id for row_id in matches if not by_id[row_id].voided}
-            voided_ids = set(matches) - live_ids
+            subsets = (
+                "subset"
+                if result.subset_count == 1
+                else "subsets"
+            )
+            hint = (
+                f"{len(result.ids)} matching {transactions} in "
+                f"{result.subset_count} {subsets} · ±7 days · read-only"
+            )
+            if result.truncated:
+                hint += " · search truncated"
+            self.keyboard_hint.setText(hint)
+            self.keyboard_hint.setStyleSheet(
+                f"color:{C.INFO}; font-weight:"
+                f"{200 if terminal_theme() else 600};"
+            )
+        else:
+            self.keyboard_hint.setText("No exact subset within ±7 days")
+            self.keyboard_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
+
+    def _refresh_highlight(self) -> None:
+        """Highlight exact subsets for one row, or Alt+V matches for several."""
+        self._match_timer.stop()
+        self._matching_ids = set()
+        self.delegate.matching_ids = set()
+        selected = self._selected_rows()
+        if self._suspend_highlight or len(selected) < 2:
+            self._clear_alt_v_highlight()
+            self.table.viewport().update()
+            if (
+                len(selected) == 1
+                and not self._suspend_highlight
+                and self.act_highlight_matches.isChecked()
+            ):
+                self._match_timer.start()
+            self._set_normal_hint()
+            return
+        selected_live = [row for row in selected if not row.voided]
+        selected_ids = {row.id for row in selected}
+        selected_sum = sum(row.amount for row in selected_live)
+        parent_rows = [
+            row for row in self.model.rows if not row.is_split_child
+        ]
+        matches = exact_amount_ids(
+            parent_rows,
+            selected_ids,
+            selected_sum,
+            include_voided=True,
+        )
+        by_id = {row.id: row for row in parent_rows}
+        live_ids = {
+            row_id for row_id in matches if not by_id[row_id].voided
+        }
+        voided_ids = set(matches) - live_ids
         self._highlight_ids = live_ids | voided_ids
         self._highlight_live_ids = live_ids
         self._highlight_voided_ids = voided_ids
@@ -1870,11 +2070,7 @@ class LedgerWindow(QMainWindow):
             self.act_void_highlighted.setText(
                 "Void Highlighted & Reconcile Selected"
             )
-            hint = "↑↓ move · Enter open · Del delete"
-            if self._undo_stack:
-                hint += " · Ctrl+Z undo"
-            self.keyboard_hint.setText(hint)
-            self.keyboard_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
+            self._set_normal_hint()
 
     def _update_summary(self) -> None:
         selected = self._selected_rows()
