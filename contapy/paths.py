@@ -3,11 +3,33 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 
 
 def is_windows() -> bool:
     return os.name == "nt"
+
+
+def is_temporary_database(path: str | Path) -> bool:
+    """Whether ``path`` lives under the system's temporary directory.
+
+    Temporary databases can disappear on reboot, so LetoBank does not
+    remember them as the last-used database.
+    """
+    target = Path(path).expanduser().resolve()
+    roots = {
+        Path(tempfile.gettempdir()).resolve(),
+        Path("/tmp"),
+        Path("/var/tmp"),
+    }
+    for root in roots:
+        try:
+            target.relative_to(root)
+            return True
+        except ValueError:
+            continue
+    return False
 
 
 def config_dir(

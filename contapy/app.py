@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog
 
 from . import __version__
 from .branding import APP_DESCRIPTION, APP_NAME
@@ -19,6 +19,7 @@ from .config import (
     font_family_choice,
     font_weights_choice,
     last_database,
+    remember_database,
     sync_enabled,
     sync_port,
     sync_token,
@@ -29,6 +30,7 @@ from .db import DataStore, default_db_path
 from .lansync import SyncServer
 from .main_window import MainWindow
 from .omarchy import set_category_color_overrides
+from .paths import is_temporary_database
 from .resources import asset_dir
 from .theme import (
     C,
@@ -39,6 +41,7 @@ from .theme import (
 )
 from .shortcut_manager import install_shortcut_manager
 from .single_instance import SingleInstance
+from .widgets.startup import StartupDatabaseDialog
 from .window_watermark import install_window_watermarks
 
 _LOGO_PATH = asset_dir() / "letobank-logo.png"
@@ -195,12 +198,9 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationVersion(__version__)
 
     database = startup_database(args.db)
-    guard: SingleInstance | None = None
-    if not args.screenshot:
-        guard = SingleInstance(parent=app)
-        if not guard.acquire(database):
-            # Another copy is running; it has been asked to come forward.
-            return 0
+    explicit_database = args.db is not None or bool(
+        os.environ.get("CONTAPY_DB") or os.environ.get("BUDGET_DB")
+    )
 
     set_date_format(date_format_choice())
     select_theme(theme_choice())
@@ -208,6 +208,28 @@ def main(argv: list[str] | None = None) -> int:
     set_category_color_overrides(category_color_overrides())
     apply_theme(app)
     app.setWindowIcon(build_app_icon())
+
+    if not args.screenshot and not explicit_database:
+        dialog = StartupDatabaseDialog(
+            last_database(),
+            default_db_path(),
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return 0
+        database = dialog.database_path()
+        if not is_temporary_database(database):
+            try:
+                remember_database(database)
+            except OSError:
+                pass
+
+    guard: SingleInstance | None = None
+    if not args.screenshot:
+        guard = SingleInstance(parent=app)
+        if not guard.acquire(database):
+            # Another copy is running; it has been asked to come forward.
+            return 0
+
     install_window_watermarks(app)
     install_shortcut_manager(app)
 

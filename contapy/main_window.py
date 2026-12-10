@@ -53,6 +53,7 @@ from .omarchy import set_category_color_overrides
 from .dates import set_date_format
 from .csv_io import combine_csv_documents
 from .db import DataStore
+from .paths import is_temporary_database
 from .lansync import lan_ip
 from .mercadopago import (
     is_csv_export as is_mercadopago_csv_export,
@@ -1266,7 +1267,12 @@ class MainWindow(QMainWindow):
         self._flush_activity()
 
         try:
-            remember_database(target)
+            if not is_temporary_database(target):
+                remember_database(target)
+            else:
+                self.show_toast(
+                    "Temporary database: this path will not be remembered"
+                )
         except OSError:
             # The switch still works even if the config folder is read-only.
             pass
