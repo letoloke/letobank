@@ -1278,6 +1278,91 @@ class LedgerHintTests(unittest.TestCase):
             self.assertTrue(rows[transaction_id].reconciled)
             self.assertFalse(rows[transaction_id].voided)
 
+    def test_alt_v_reconciles_when_the_only_match_is_already_voided(
+        self,
+    ) -> None:
+        by_amount = {row.amount: row.id for row in self.window.model.rows}
+        match_id = by_amount[-1_000.0]
+        self.store.update_transaction_flags([match_id], voided=True)
+        self.window.status_combo.setCurrentIndex(0)
+        self.window.reload()
+        selected_ids = [by_amount[-400.0], by_amount[-600.0]]
+
+        self.window._select_ids(selected_ids)
+
+        self.assertEqual(self.window._highlight_ids, {match_id})
+        self.assertEqual(
+            self.window.act_void_highlighted.text(), "Reconcile Selected"
+        )
+        hint = self.window.keyboard_hint.text()
+        self.assertIn("reconciles 2 selected rows", hint)
+        self.assertIn("already void", hint)
+
+        self.window._void_highlighted()
+
+        rows = {
+            row.id: row
+            for row in self.store.ledger_rows(self.window.account_id)
+        }
+        self.assertTrue(rows[match_id].voided)
+        for transaction_id in selected_ids:
+            self.assertTrue(rows[transaction_id].cleared)
+            self.assertTrue(rows[transaction_id].reconciled)
+            self.assertFalse(rows[transaction_id].voided)
+
+    def test_alt_v_still_voids_a_live_match_beside_a_voided_one(
+        self,
+    ) -> None:
+        by_amount = {row.amount: row.id for row in self.window.model.rows}
+        voided_id = by_amount[-1_000.0]
+        self.store.update_transaction_flags([voided_id], voided=True)
+        self.store.add_transaction(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=self.window.account_id,
+                payee="Test",
+                category_id=None,
+                amount=-1_000,
+            )
+        )
+        self.window.status_combo.setCurrentIndex(0)
+        self.window.reload()
+        matches = {
+            row.id
+            for row in self.window.model.rows
+            if not row.is_split_child and abs(row.amount + 1_000) < 0.005
+        }
+        self.assertEqual(len(matches), 2)
+        live_id = next(
+            transaction_id
+            for transaction_id in matches
+            if transaction_id != voided_id
+        )
+        selected_ids = [by_amount[-400.0], by_amount[-600.0]]
+
+        self.window._select_ids(selected_ids)
+
+        self.assertEqual(self.window._highlight_ids, matches)
+        self.assertEqual(
+            self.window.act_void_highlighted.text(),
+            "Void Highlighted & Reconcile Selected",
+        )
+        hint = self.window.keyboard_hint.text()
+        self.assertIn("voids 1 highlighted row", hint)
+        self.assertIn("1 match already void", hint)
+
+        self.window._void_highlighted()
+
+        rows = {
+            row.id: row
+            for row in self.store.ledger_rows(self.window.account_id)
+        }
+        self.assertTrue(rows[live_id].voided)
+        self.assertTrue(rows[voided_id].voided)
+        for transaction_id in selected_ids:
+            self.assertTrue(rows[transaction_id].cleared)
+            self.assertTrue(rows[transaction_id].reconciled)
+
     def test_ctrl_z_undoes_alt_v(self) -> None:
         by_amount = {row.amount: row.id for row in self.window.model.rows}
         selected_ids = [by_amount[-400.0], by_amount[-600.0]]
@@ -1574,6 +1659,20 @@ class ExactAmountTests(unittest.TestCase):
         self.assertEqual(
             exact_amount_ids(rows, {1, 2, 5}, -1_000),
             [4],
+        )
+
+    def test_can_include_already_voided_matches(self) -> None:
+        rows = [
+            row(1, -400),
+            row(2, -600),
+            row(3, -1_000, voided=True),
+            row(4, -999.99),
+        ]
+        self.assertEqual(
+            exact_amount_ids(
+                rows, {1, 2}, -1_000, include_voided=True
+            ),
+            [3],
         )
 
     def test_no_exact_match_means_no_highlight(self) -> None:

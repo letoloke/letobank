@@ -270,13 +270,20 @@ def exact_amount_ids(
     selected_ids: set[int],
     total: float,
     tolerance: float = 0.005,
+    *,
+    include_voided: bool = False,
 ) -> list[int]:
-    """Ids of unselected, non-voided rows whose amount exactly matches ``total``."""
+    """Ids of unselected rows whose amount exactly matches ``total``.
+
+    Voided rows are ignored unless ``include_voided`` is true. Alt+V uses
+    them when the only remaining match is already voided, so it can still
+    reconcile the selected rows.
+    """
     return [
         row.id
         for row in rows
         if row.id not in selected_ids
-        and not row.voided
+        and (include_voided or not row.voided)
         and abs(row.amount - total) <= tolerance
     ]
 
@@ -880,6 +887,8 @@ class LedgerWindow(QMainWindow):
         self._custom_range: tuple[date, date] | None = None
         self._previous_period = "All date"
         self._highlight_ids: set[int] = set()
+        self._highlight_live_ids: set[int] = set()
+        self._highlight_voided_ids: set[int] = set()
         self._suspend_highlight = False
         self._undo_stack: list[_UndoEntry] = []
         self._sort_column = DATE
@@ -1805,35 +1814,62 @@ class LedgerWindow(QMainWindow):
     def _refresh_highlight(self) -> None:
         """Highlight unselected amounts matching the selected total exactly."""
         selected = self._selected_rows()
-        if self._suspend_highlight or len(selected) < 2:
-            ids: set[int] = set()
-        else:
+        selected_live = [row for row in selected if not row.voided]
+        live_ids: set[int] = set()
+        voided_ids: set[int] = set()
+        if not (self._suspend_highlight or len(selected) < 2):
             selected_ids = {row.id for row in selected}
-            selected_sum = sum(row.amount for row in selected if not row.voided)
+            selected_sum = sum(row.amount for row in selected_live)
             parent_rows = [
                 row for row in self.model.rows if not row.is_split_child
             ]
-            ids = set(
-                exact_amount_ids(parent_rows, selected_ids, selected_sum)
+            matches = exact_amount_ids(
+                parent_rows,
+                selected_ids,
+                selected_sum,
+                include_voided=True,
             )
-        self._highlight_ids = ids
-        self.delegate.highlight_ids = ids
+            by_id = {row.id: row for row in parent_rows}
+            live_ids = {row_id for row_id in matches if not by_id[row_id].voided}
+            voided_ids = set(matches) - live_ids
+        self._highlight_ids = live_ids | voided_ids
+        self._highlight_live_ids = live_ids
+        self._highlight_voided_ids = voided_ids
+        self.delegate.highlight_ids = self._highlight_ids
         self.table.viewport().update()
-        self.act_void_highlighted.setEnabled(bool(ids))
-        if ids:
-            count = len(ids)
-            rows = "row" if count == 1 else "rows"
-            selected_count = len(selected)
+        self.act_void_highlighted.setEnabled(bool(self._highlight_ids))
+        if self._highlight_ids:
+            selected_count = len(selected_live)
             selected_rows = "row" if selected_count == 1 else "rows"
-            self.keyboard_hint.setText(
-                f"Alt+V voids {count} highlighted {rows} · "
-                f"reconciles {selected_count} selected {selected_rows}"
-            )
+            if live_ids:
+                self.act_void_highlighted.setText(
+                    "Void Highlighted & Reconcile Selected"
+                )
+                live_count = len(live_ids)
+                live_rows = "row" if live_count == 1 else "rows"
+                hint = (
+                    f"Alt+V voids {live_count} highlighted {live_rows} · "
+                    f"reconciles {selected_count} selected {selected_rows}"
+                )
+                if voided_ids:
+                    hint += f" · {len(voided_ids)} match already void"
+            else:
+                self.act_void_highlighted.setText("Reconcile Selected")
+                match_count = len(voided_ids)
+                match_rows = "row" if match_count == 1 else "rows"
+                hint = (
+                    f"Alt+V reconciles {selected_count} selected "
+                    f"{selected_rows} · matching {match_rows} already void"
+                )
+            self.keyboard_hint.setText(hint)
             self.keyboard_hint.setStyleSheet(
                 f"color:{C.WARNING}; font-weight:"
                 f"{200 if terminal_theme() else 600};"
             )
         else:
+            self.act_void_highlighted.setText(
+                "Void Highlighted & Reconcile Selected"
+            )
             hint = "↑↓ move · Enter open · Del delete"
             if self._undo_stack:
                 hint += " · Ctrl+Z undo"
@@ -2339,31 +2375,57 @@ class LedgerWindow(QMainWindow):
         self._keep_selection_after_change(ids)
 
     def _void_highlighted(self) -> None:
-        ids = sorted(self._highlight_ids)
-        if not ids:
+        live_ids = sorted(self._highlight_live_ids)
+        voided_ids = sorted(self._highlight_voided_ids)
+        if not live_ids and not voided_ids:
             return
-        selected_ids = [row.id for row in self._selected_rows() if not row.voided]
-        affected_ids = sorted(set(ids) | set(selected_ids))
+        selected_ids = [
+            row.id for row in self._selected_rows() if not row.voided
+        ]
+        if not live_ids and not selected_ids:
+            return
+        affected_ids = sorted(set(live_ids) | set(selected_ids))
         before = self.store.snapshot_transactions(affected_ids)
         self._suspend_highlight = True
         try:
-            self.store.update_transaction_flags(ids, voided=True)
+            if live_ids:
+                self.store.update_transaction_flags(live_ids, voided=True)
             if selected_ids:
                 self.store.update_transaction_flags(
                     selected_ids, cleared=True, reconciled=True
                 )
-            self._push_undo("void highlighted", before, affected_ids)
-            self._log_activity(
-                f"Voided {len(ids)} highlighted row(s) and reconciled "
-                f"{len(selected_ids)} selected row(s)"
+            self._push_undo(
+                "void highlighted" if live_ids else "reconcile selected",
+                before,
+                affected_ids,
             )
+            if live_ids:
+                detail = (
+                    f"Voided {len(live_ids)} highlighted row(s) and "
+                    f"reconciled {len(selected_ids)} selected row(s)"
+                )
+                if voided_ids:
+                    detail += (
+                        f"; {len(voided_ids)} matching row(s) already voided"
+                    )
+            else:
+                detail = (
+                    f"Reconciled {len(selected_ids)} selected row(s) "
+                    f"using {len(voided_ids)} already-voided match(es)"
+                )
+            self._log_activity(detail)
             self._keep_selection_after_change(selected_ids)
         finally:
             self._suspend_highlight = False
         self._highlight_ids = set()
+        self._highlight_live_ids = set()
+        self._highlight_voided_ids = set()
         self.delegate.highlight_ids = set()
         self.table.viewport().update()
         self.act_void_highlighted.setEnabled(False)
+        self.act_void_highlighted.setText(
+            "Void Highlighted & Reconcile Selected"
+        )
 
     # ------------------------------------------------------------------ rules
     @staticmethod
