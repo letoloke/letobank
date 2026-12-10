@@ -39,7 +39,7 @@ class PreferencesDialogSizeTests(unittest.TestCase):
         )
         self.assertLessEqual(dialog.width(), available.width())
 
-    def test_file_chooser_can_switch_between_qt_and_portal(self) -> None:
+    def test_file_chooser_can_switch_between_letobank_qt_and_portal(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         store = DataStore(Path(tmp.name) / "prefs.db", seed=False)
@@ -51,6 +51,7 @@ class PreferencesDialogSizeTests(unittest.TestCase):
             dialog.file_chooser_combo.itemText(index)
             for index in range(dialog.file_chooser_combo.count())
         ]
+        self.assertIn("LetoBank chooser (superfile style)", labels)
         self.assertIn("Qt file dialog (reliable)", labels)
         self.assertIn("System portal (Folio on Omarchy)", labels)
 

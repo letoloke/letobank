@@ -634,7 +634,7 @@ The demo figures are aligned to the reference: last 30 days **$167,248.99**, rec
 - **Transaction editor** — Expense/Income/Transfer tabs, payment mode, number, tags, status icons, type-to-search combos, split allocations, and Enter-to-save.
 - **Activity history** — a Markdown action log beside the database with **View Activity History** and **Save Activity History As…** in the File menu, flushed every five minutes.
 - **Startup database chooser** — before the main window opens, shows the full database path with **Start** and **Change…**. A missing or temporary path disables Start, and temporary databases are never remembered. **Change…** uses the file chooser selected in **Preferences → File chooser**.
-- **File chooser** — every file open/save dialog uses the configured chooser: **Qt file dialog** (default, reliable) or **System portal**. On Omarchy the system portal opens Folio; a Hyprland rule and event handler keep it on the regular workspace and temporarily close a special workspace so it is visible, and you can switch back to Qt if it does not appear. The portal is used for database open/save, imports, exports, chart images, setup backups and activity history.
+- **File chooser** — a built-in **LetoBank chooser** with a superfile-style sidebar, browser, preview and metadata panels, keyboard navigation, search and filters. **Preferences → File chooser** can switch to the **Qt file dialog** or the **System portal**. It is used for database open/save, imports, exports, chart images, setup backups and activity history.
 - **Import menu** — `Ctrl+I` opens a source picker for CSV, Airbnb, Booking, Banamex, Nubank and Mercado Pago imports; each main-window import writes a full pre-import backup and can be reverted from the same menu.
 - **CSV import** — automatic English/Spanish header detection, editable field mapping, remembered header profiles, mapped-row preview with sortable columns and per-row import checkboxes, multi-row selection with Space/Uncheck selected, optional automatic assignment rules, duplicate detection by memo, target-account selection, optional memo-to-payee fallback and session-only **NEW** badges on imported ledger rows.
 - **Airbnb import** — groups transactions by confirmation code, splits reservations into reservation, cleaning-fee and service-fee rows, reconciles each group to the source `Monto`, and includes the guest name in each memo.
@@ -764,24 +764,43 @@ To uninstall, close LetoBank and double-click **`Uninstall LetoBank.bat`** in
 the app folder. It asks whether to also delete your database and settings, then
 removes the folder. There is no Windows installer or registry entry.
 
-### Switching databases
+### File chooser
 
-On a normal launch, LetoBank first shows a small **Database** window with the
-full path of the database it is about to open:
+Every file open/save dialog uses the chooser selected in **Preferences → File
+chooser**. The default is the built-in **LetoBank chooser**, a superfile-style
+terminal file manager:
 
-- **Start** opens the last used database.
-- **Change…** lets you pick a different SQLite database.
+- A sidebar with Home, Desktop, Downloads, Documents, Pictures, Videos, Music,
+  Templates and mounted disks.
+- A browser panel with filters, search, and size and modified columns.
+- A preview panel for images, text, CSV and the first page of PDFs.
+- A metadata panel with the selected file's name, type, size, modified date and
+  path.
+- Multi-select with Space when an import accepts several files.
 
-The **Change…** picker uses the chooser selected in **Preferences → File
-chooser**. The default is the **Qt file dialog** because it is the most reliable.
-Switch to **System portal** to use the desktop chooser; on Omarchy that is
-**Folio**. If the portal opens on a hidden special workspace, add the Hyprland
-rule below; if it does not appear at all, switch back to Qt.
+Keyboard:
 
-On Omarchy, Folio's chooser can open on a special workspace (for example the
-Quake console). If the special workspace is hidden, the chooser is hidden with
-it; if it is open, it is drawn over the regular workspace and still covers the
-chooser. Add this to `~/.config/hypr/hyprland.lua`:
+| Key | Action |
+| --- | --- |
+| `↑` / `↓` or `j` / `k` | Move the selection |
+| `Enter` / `→` / `l` | Open a folder, or choose the file |
+| `←` / `Backspace` / `h` | Go to the parent folder |
+| `Space` | Select or deselect a file in multi-select mode |
+| `Ctrl+A` | Select every visible file in multi-select mode |
+| `/` or `Ctrl+F` | Search the current folder |
+| `Ctrl+L` | Edit the path |
+| `Ctrl+H` | Show or hide hidden files |
+| `F5` | Refresh the folder |
+| `Esc` | Clear the search or path, then cancel |
+
+Double-click a folder to enter it, double-click a file to choose it, or click a
+sidebar shortcut. In save mode a file name field appears, and the chooser asks
+before replacing an existing file.
+
+The **Qt file dialog** and **System portal** remain available in Preferences.
+On Omarchy the system portal is **Folio**. If you use it and the chooser opens
+on a hidden special workspace (for example the Quake console), add this to
+`~/.config/hypr/hyprland.lua`:
 
 ```lua
 -- Keep the chooser on the regular workspace.
@@ -818,6 +837,17 @@ hyprctl configerrors
 `e+0` means the open regular workspace. The event handlers hide an open special
 workspace only while the chooser is visible, so the chooser is not left behind
 the Quake console or scratchpad overlay.
+
+### Switching databases
+
+On a normal launch, LetoBank first shows a small **Database** window with the
+full path of the database it is about to open:
+
+- **Start** opens the last used database.
+- **Change…** lets you pick a different SQLite database.
+
+The **Change…** picker uses the chooser selected in **Preferences → File
+chooser** — the built-in **LetoBank chooser** by default.
 
 The chosen path is remembered in `~/.config/contapy/config.json` (honouring
 `XDG_CONFIG_HOME`, or `%APPDATA%\contapy\config.json` on Windows) and is used
@@ -1183,7 +1213,7 @@ tests/test_omarchy.py       palette parsing, dark/light tokens and fallbacks
 python3 -m unittest discover -s tests -v
 ```
 
-Five hundred and two tests cover the reference balances, the rolling donut total and income breakdown, selectable date formats and their default, the saved ledger status filter including the No tags view, bulk ledger editing with mixed-value warnings, ledger undo, sortable ledger columns with selection restoration, number column, remembered column visibility and combined Amount mode, selected sums including voided rows, post-edit reselection with active-filter preservation and account following, reopening a ledger on the last edited transaction, ledger transaction copy/paste, bare-number amount/memo search and amount expressions, memo and amount clipboard, the E edit shortcut, rule search and applying rules to existing ledger transactions with modified-count feedback, saved templates (storage and order, editor round-trips, status assignment and migration, manager search, duplication and deletion, template-picker arrow navigation and Enter-to-apply, applying a chosen template, per-field overwrite/fill-empty, tags fill/append/overwrite, memo append, transfer/split skipping and ledger integration), payee CRUD and reassignment, strict payee/category typing and category autocomplete focus, Markdown activity history, database switching, Ctrl+R reconciliation in the ledger and transaction editor, split transactions (storage, editing, balanced allocation, ledger children, reports, budgets, category lists and undo), income-to-transfer direction and account restoration, uncategorized category highlighting, transfer and voided category labels, permanent transfer tags with migration, responsive account-sidebar columns, exact-amount highlighting for voiding with its Alt+V hint, assignment rules (multiple conditions with ANY/ALL, missing-rule creation from search, memo/payee matching, case sensitivity, regular expressions, amount operators and AND/OR, overwrite versus fill-empty, storage, add and import integration and the rules dialogs), subcategories (typed creation in the editor and imports, storage, reports, budgets, category transaction lists with header sorting and editing, voided-row toggle, transaction counts with parent roll-up and split de-duplication, name/count sorting, search, single and multi-category deletion, E confirmation, Enter-to-edit and the Expense/Income manager tabs), monthly budgets with configurable period start days and six-month budget trends, personal credit contracts with amortization, Mercado Pago contract-table import, transfer payments with automatic installment matching, late fees, early payments, automatic loan-account reconciliation and configurable alerts, interactive chart drill-down (dashboard slices and months, report category and uncategorized transaction lists with date/account/search filters, non-category row selection, transfer exclusion from reports, Sankey account-to-group flows with Other folding), app-wide internal-window-name watermarks with click-to-copy behavior, the dashboard budgets panel beside the scheduled strip, posting schedules, running ledger balances, reconciled/cleared transitions, voided transactions, unreconciled-account alerts, the searchable Ctrl+K shortcut list and its application-wide action (including modal dialogs), HomeBank automatic-assignment import (conditions, payees, categories, payments, tags, notes, overwrite flags, duplicates and invalid references), the 70-row HomeBank bank-CSV import, Airbnb transaction conversion with `Monto` reconciliation, custom and remembered header mappings, the Ctrl+I import menu, sortable import previews with bulk row selection/checking, memo-as-payee defaulting off, session-only NEW badges for imported rows, GO badges for LetoBank GO imports and EDIT badges for modified rows, pre-import database backups, reverting the last main-window import (including split and transfer rows), CSV round-trips, duplicate detection, report aggregation, remind flags, demo reset, the Booking/Sabee consolidation, Banamex HTML statement conversion, Nubank credit-card PDF statement conversion, Mercado Pago PDF statement conversion (including installment memos, opening-balance skipping, year rollover, and non-statement PDF skipping), and Omarchy palette parsing, theme discovery and fallbacks (dark, light, contrast), the LetoBank CLI terminal theme and its monospace/zero-radius styling, the Mercado Pago CSV export transform with optional external-reference memos, saved theme snapshots, tiled/floating ledger windows, linked donut/report hover, platform-aware config/data paths, the startup database chooser, temporary-path guard, file chooser preference and portal fallback for opens, multi-selects and saves, the desktop launcher entry and clean widget teardown at exit, the single-instance guard and database forwarding, the bundled LetoBank mark and multi-size app icon, the updater command, Windows asset bundling, the portable setup backup archive, multi-document imports that combine same-structure files and reject mismatched columns, accent-insensitive search across every search box, the screen-height-aware Preferences dialog, credit-card statement signs and net totals, credit-card transfer matching in the import preview, source→target transfer labels in the ledger, and the LAN sync endpoint (token auth, idempotent ingest, row-level validation errors and the HTTP round-trip), and QR pairing deep links.
+Five hundred and sixteen tests cover the reference balances, the rolling donut total and income breakdown, selectable date formats and their default, the saved ledger status filter including the No tags view, bulk ledger editing with mixed-value warnings, ledger undo, sortable ledger columns with selection restoration, number column, remembered column visibility and combined Amount mode, selected sums including voided rows, post-edit reselection with active-filter preservation and account following, reopening a ledger on the last edited transaction, ledger transaction copy/paste, bare-number amount/memo search and amount expressions, memo and amount clipboard, the E edit shortcut, rule search and applying rules to existing ledger transactions with modified-count feedback, saved templates (storage and order, editor round-trips, status assignment and migration, manager search, duplication and deletion, template-picker arrow navigation and Enter-to-apply, applying a chosen template, per-field overwrite/fill-empty, tags fill/append/overwrite, memo append, transfer/split skipping and ledger integration), payee CRUD and reassignment, strict payee/category typing and category autocomplete focus, Markdown activity history, database switching, Ctrl+R reconciliation in the ledger and transaction editor, split transactions (storage, editing, balanced allocation, ledger children, reports, budgets, category lists and undo), income-to-transfer direction and account restoration, uncategorized category highlighting, transfer and voided category labels, permanent transfer tags with migration, responsive account-sidebar columns, exact-amount highlighting for voiding with its Alt+V hint, assignment rules (multiple conditions with ANY/ALL, missing-rule creation from search, memo/payee matching, case sensitivity, regular expressions, amount operators and AND/OR, overwrite versus fill-empty, storage, add and import integration and the rules dialogs), subcategories (typed creation in the editor and imports, storage, reports, budgets, category transaction lists with header sorting and editing, voided-row toggle, transaction counts with parent roll-up and split de-duplication, name/count sorting, search, single and multi-category deletion, E confirmation, Enter-to-edit and the Expense/Income manager tabs), monthly budgets with configurable period start days and six-month budget trends, personal credit contracts with amortization, Mercado Pago contract-table import, transfer payments with automatic installment matching, late fees, early payments, automatic loan-account reconciliation and configurable alerts, interactive chart drill-down (dashboard slices and months, report category and uncategorized transaction lists with date/account/search filters, non-category row selection, transfer exclusion from reports, Sankey account-to-group flows with Other folding), app-wide internal-window-name watermarks with click-to-copy behavior, the dashboard budgets panel beside the scheduled strip, posting schedules, running ledger balances, reconciled/cleared transitions, voided transactions, unreconciled-account alerts, the searchable Ctrl+K shortcut list and its application-wide action (including modal dialogs), HomeBank automatic-assignment import (conditions, payees, categories, payments, tags, notes, overwrite flags, duplicates and invalid references), the 70-row HomeBank bank-CSV import, Airbnb transaction conversion with `Monto` reconciliation, custom and remembered header mappings, the Ctrl+I import menu, sortable import previews with bulk row selection/checking, memo-as-payee defaulting off, session-only NEW badges for imported rows, GO badges for LetoBank GO imports and EDIT badges for modified rows, pre-import database backups, reverting the last main-window import (including split and transfer rows), CSV round-trips, duplicate detection, report aggregation, remind flags, demo reset, the Booking/Sabee consolidation, Banamex HTML statement conversion, Nubank credit-card PDF statement conversion, Mercado Pago PDF statement conversion (including installment memos, opening-balance skipping, year rollover, and non-statement PDF skipping), and Omarchy palette parsing, theme discovery and fallbacks (dark, light, contrast), the LetoBank CLI terminal theme and its monospace/zero-radius styling, the Mercado Pago CSV export transform with optional external-reference memos, saved theme snapshots, tiled/floating ledger windows, linked donut/report hover, platform-aware config/data paths, the startup database chooser, temporary-path guard, the superfile-style LetoBank file chooser and its Qt/portal fallbacks for opens, multi-selects and saves, the desktop launcher entry and clean widget teardown at exit, the single-instance guard and database forwarding, the bundled LetoBank mark and multi-size app icon, the updater command, Windows asset bundling, the portable setup backup archive, multi-document imports that combine same-structure files and reject mismatched columns, accent-insensitive search across every search box, the screen-height-aware Preferences dialog, credit-card statement signs and net totals, credit-card transfer matching in the import preview, source→target transfer labels in the ledger, and the LAN sync endpoint (token auth, idempotent ingest, row-level validation errors and the HTTP round-trip), and QR pairing deep links.
 
 ## Notes / limitations
 

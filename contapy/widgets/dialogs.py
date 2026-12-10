@@ -2451,6 +2451,9 @@ class PreferencesDialog(QDialog):
         self.file_chooser_combo = QComboBox()
         self.file_chooser_combo.setFont(font(13, 400))
         self.file_chooser_combo.addItem(
+            "LetoBank chooser (superfile style)", "letobank"
+        )
+        self.file_chooser_combo.addItem(
             "Qt file dialog (reliable)", "qt"
         )
         self.file_chooser_combo.addItem(
@@ -2466,9 +2469,9 @@ class PreferencesDialog(QDialog):
         root.addLayout(chooser_row)
 
         chooser_help = QLabel(
-            "The system portal follows Omarchy's file manager (Folio). If the "
-            "chooser opens on another workspace or does not appear, use the Qt "
-            "dialog."
+            "The LetoBank chooser is built in and works like a terminal file "
+            "manager on every desktop. The Qt dialog and the system portal "
+            "(Folio on Omarchy) remain available."
         )
         chooser_help.setWordWrap(True)
         chooser_help.setFont(font(12, 400))

@@ -1,8 +1,7 @@
-"""Native file chooser through the XDG desktop portal.
+"""File chooser dispatch: LetoBank's own chooser, Qt, or the desktop portal.
 
-On Omarchy the portal's FileChooser is Folio, so using the portal keeps the
-application consistent with the rest of the desktop instead of hard-coding a
-file manager. Other desktops provide their own portal backend.
+The default is LetoBank's superfile-inspired chooser. The Qt dialog and the XDG
+desktop portal remain available from Preferences.
 """
 
 from __future__ import annotations
@@ -26,6 +25,10 @@ class _PortalUnavailable(Exception):
     pass
 
 
+def _should_use_letobank() -> bool:
+    return file_chooser_choice() == "letobank"
+
+
 def _should_use_portal() -> bool:
     if os.name != "posix":
         return False
@@ -35,6 +38,31 @@ def _should_use_portal() -> bool:
         return False
     platform = os.environ.get("QT_QPA_PLATFORM", "")
     return "offscreen" not in platform
+
+
+def _letobank_choose(
+    parent: QWidget | None,
+    title: str,
+    start: Path,
+    *,
+    multiple: bool = False,
+    save: bool = False,
+    filters: str = "All files (*)",
+    suggested_name: str = "",
+    default_suffix: str = "",
+) -> list[Path]:
+    from .widgets.file_chooser import choose_paths
+
+    return choose_paths(
+        parent,
+        title,
+        start,
+        filters=filters,
+        multiple=multiple,
+        save=save,
+        suggested_name=suggested_name,
+        default_suffix=default_suffix,
+    )
 
 
 def _portal_choose(
@@ -160,8 +188,13 @@ def choose_file(
     start: str | Path,
     filters: str = "All files (*)",
 ) -> Path | None:
-    """Open one file, preferring the desktop's portal backend."""
+    """Open one file with the configured chooser."""
     start_path = Path(start).expanduser()
+    if _should_use_letobank():
+        paths = _letobank_choose(
+            parent, title, start_path, filters=filters
+        )
+        return paths[0] if paths else None
     if _should_use_portal():
         try:
             paths = _portal_choose(parent, title, start_path)
@@ -180,8 +213,16 @@ def choose_files(
     start: str | Path,
     filters: str = "All files (*)",
 ) -> list[Path]:
-    """Open one or more files, preferring the desktop's portal backend."""
+    """Open one or more files with the configured chooser."""
     start_path = Path(start).expanduser()
+    if _should_use_letobank():
+        return _letobank_choose(
+            parent,
+            title,
+            start_path,
+            filters=filters,
+            multiple=True,
+        )
     if _should_use_portal():
         try:
             return _portal_choose(
@@ -202,11 +243,32 @@ def save_file(
     filters: str = "All files (*)",
     default_suffix: str = "",
 ) -> Path | None:
-    """Choose a save path, preferring the desktop's portal backend."""
+    """Choose a save path with the configured chooser."""
     suggested_path = Path(suggested).expanduser()
-    start = suggested_path.parent
+    if suggested_path.is_absolute():
+        start = suggested_path.parent
+    elif suggested_path.parent == Path("."):
+        start = Path.home()
+    else:
+        start = suggested_path.parent
     if not start.is_dir():
         start = Path.home()
+    if _should_use_letobank():
+        paths = _letobank_choose(
+            parent,
+            title,
+            suggested_path if suggested_path.is_absolute() else start,
+            filters=filters,
+            save=True,
+            suggested_name=suggested_path.name,
+            default_suffix=default_suffix,
+        )
+        if not paths:
+            return None
+        target = paths[0]
+        if default_suffix and not target.suffix:
+            target = target.with_name(target.name + default_suffix)
+        return target
     if _should_use_portal():
         try:
             paths = _portal_choose(
@@ -225,9 +287,12 @@ def save_file(
             if default_suffix and not target.suffix:
                 target = target.with_name(target.name + default_suffix)
             return target
-    path, _ = QFileDialog.getSaveFileName(
-        parent, title, str(suggested_path), filters
+    initial = (
+        str(suggested_path)
+        if suggested_path.is_absolute()
+        else str(start / suggested_path.name)
     )
+    path, _ = QFileDialog.getSaveFileName(parent, title, initial, filters)
     if not path:
         return None
     target = Path(path)

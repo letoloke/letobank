@@ -332,8 +332,9 @@ class ConfigTests(unittest.TestCase):
         remember_date_format("dd/mm/yyyy", self.env)
         self.assertEqual(date_format_choice(self.env), "dd/mm/yyyy")
 
-    def test_file_chooser_defaults_to_qt_and_round_trips(self) -> None:
+    def test_file_chooser_defaults_to_letobank_and_round_trips(self) -> None:
         self.assertEqual(file_chooser_choice(self.env), DEFAULT_FILE_CHOOSER)
+        self.assertEqual(file_chooser_choice(self.env), "letobank")
         remember_file_chooser("portal", self.env)
         self.assertEqual(file_chooser_choice(self.env), "portal")
         remember_file_chooser("bogus", self.env)

@@ -185,14 +185,14 @@ def remember_date_format(key: str, environ: dict[str, str] | None = None) -> Non
     _write(data, environ)
 
 
-FILE_CHOOSER_MODES = ("qt", "portal")
-DEFAULT_FILE_CHOOSER = "qt"
+FILE_CHOOSER_MODES = ("letobank", "qt", "portal")
+DEFAULT_FILE_CHOOSER = "letobank"
 
 
 def file_chooser_choice(
     environ: dict[str, str] | None = None,
 ) -> str:
-    """Which file dialog to use: the Qt dialog or the desktop portal."""
+    """Which file dialog to use: LetoBank's chooser, Qt or the portal."""
     value = _read(environ).get("file_chooser")
     if isinstance(value, str) and value in FILE_CHOOSER_MODES:
         return value
