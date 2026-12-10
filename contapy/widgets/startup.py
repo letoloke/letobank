@@ -9,7 +9,6 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
-    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -19,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..paths import is_temporary_database
+from ..portal import choose_file
 from ..resources import asset_dir
 from ..theme import C, font
 
@@ -168,14 +168,9 @@ class StartupDatabaseDialog(QDialog):
         start = self._path.parent
         if not start.is_dir():
             start = Path.home()
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Choose LetoBank database",
-            str(start),
-            "SQLite databases (*.db *.sqlite *.sqlite3);;All files (*)",
-        )
-        if path:
-            self._set_path(Path(path))
+        path = choose_file(self, "Choose LetoBank database", start)
+        if path is not None:
+            self._set_path(path)
             self.start_button.setFocus()
 
     def accept(self) -> None:  # noqa: N802

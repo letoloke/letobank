@@ -54,6 +54,7 @@ from .dates import set_date_format
 from .csv_io import combine_csv_documents
 from .db import DataStore
 from .paths import is_temporary_database
+from .portal import choose_file
 from .lansync import lan_ip
 from .mercadopago import (
     is_csv_export as is_mercadopago_csv_export,
@@ -1177,13 +1178,12 @@ class MainWindow(QMainWindow):
 
     # --------------------------------------------------------------- databases
     def open_database(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
+        path = choose_file(
             self,
             "Open database",
-            str(self.store.path.parent),
-            "SQLite databases (*.db *.sqlite *.sqlite3);;All files (*)",
+            self.store.path.parent,
         )
-        if path:
+        if path is not None:
             self.load_database(path)
 
     def save_database_as(self) -> None:
