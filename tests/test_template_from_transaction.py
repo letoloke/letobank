@@ -277,6 +277,10 @@ class TemplateFromTransactionTests(unittest.TestCase):
             "From action", [t.name for t in self.store.templates()]
         )
         toast.assert_called_once_with("Template saved: From action")
+        self.assertEqual(
+            window._action_history[-1][1],
+            "Created template from transaction: From action",
+        )
 
 
 if __name__ == "__main__":

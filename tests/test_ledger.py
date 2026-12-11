@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -15,7 +15,13 @@ from unittest import mock
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QShortcut
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QLabel,
+    QListWidget,
+    QMessageBox,
+)
 
 from contapy.db import DataStore
 from contapy.models import (
@@ -29,6 +35,7 @@ from contapy.money import money
 from contapy.theme import C
 from contapy.widgets.dialogs import BulkEditDialog, DateRangeDialog
 from contapy.widgets.ledger import (
+    ACTION_HISTORY_LIMIT,
     CUSTOM_RANGE,
     EXPENSE,
     HEADERS,
@@ -36,6 +43,7 @@ from contapy.widgets.ledger import (
     NUMBER,
     PAYEE,
     TAGS,
+    LedgerActionHistoryDialog,
     LedgerModel,
     LedgerWindow,
     category_text_color,
@@ -1663,6 +1671,67 @@ class LedgerHintTests(unittest.TestCase):
         reopened.table.clearSelection()
         reopened.focus_table()
         self.assertEqual(reopened._selected_ids(), [edited_id])
+
+    def test_clicking_the_hint_opens_the_action_history(self) -> None:
+        self.window._log_activity("Imported 3 transactions")
+        self.window._log_activity("Marked 2 transactions cleared")
+
+        with mock.patch(
+            "contapy.widgets.ledger.LedgerActionHistoryDialog"
+        ) as dialog_cls:
+            QTest.mouseClick(
+                self.window.keyboard_hint, Qt.MouseButton.LeftButton
+            )
+            self.app.processEvents()
+
+        dialog_cls.assert_called_once()
+        entries = dialog_cls.call_args.args[0]
+        self.assertEqual(
+            [message for _when, message in entries],
+            [
+                "Imported 3 transactions",
+                "Marked 2 transactions cleared",
+            ],
+        )
+        dialog_cls.return_value.exec.assert_called_once()
+
+    def test_action_history_keeps_only_the_newest_entries(self) -> None:
+        for number in range(ACTION_HISTORY_LIMIT + 5):
+            self.window._log_activity(f"Action {number}")
+
+        history = self.window._action_history
+        self.assertEqual(len(history), ACTION_HISTORY_LIMIT)
+        self.assertEqual(history[0][1], "Action 5")
+        self.assertEqual(
+            history[-1][1], f"Action {ACTION_HISTORY_LIMIT + 4}"
+        )
+
+    def test_action_history_dialog_lists_newest_first(self) -> None:
+        dialog = LedgerActionHistoryDialog(
+            [
+                (datetime(2026, 1, 1, 9, 0, 0), "Older action"),
+                (datetime(2026, 1, 1, 10, 0, 0), "Newer action"),
+            ]
+        )
+        self.addCleanup(dialog.deleteLater)
+
+        listing = dialog.findChild(QListWidget)
+        self.assertIsNotNone(listing)
+        self.assertIn("Newer action", listing.item(0).text())
+        self.assertIn("Older action", listing.item(1).text())
+        self.assertIn("2026-01-01 10:00:00", listing.item(0).text())
+
+    def test_empty_action_history_dialog_explains_itself(self) -> None:
+        dialog = LedgerActionHistoryDialog([])
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertIsNone(dialog.findChild(QListWidget))
+        labels = [
+            label.text() for label in dialog.findChildren(QLabel)
+        ]
+        self.assertTrue(
+            any("No ledger actions yet" in text for text in labels)
+        )
 
 
 class ExactAmountTests(unittest.TestCase):

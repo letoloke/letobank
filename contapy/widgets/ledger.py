@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import calendar
 import json
+from collections import deque
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -37,6 +38,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -103,6 +105,7 @@ COMBINED_SETTING = "ledger_combined_amount"
 FILTER_DAY = 24
 CUSTOM_RANGE = "Custom range…"
 UNDO_LIMIT = 50
+ACTION_HISTORY_LIMIT = 100
 _COPIED_TRANSACTIONS: list[TransactionDraft] = []
 
 
@@ -971,6 +974,75 @@ class LedgerSummary(QWidget):
         p.end()
 
 
+class ActionHintLabel(QLabel):
+    """The contextual action-bar hint, clickable to show recent actions."""
+
+    clicked = Signal()
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+
+class LedgerActionHistoryDialog(QDialog):
+    """Read-only list of the recent actions in one ledger window."""
+
+    def __init__(
+        self,
+        entries: list[tuple[datetime, str]],
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Ledger action history")
+        self.setModal(True)
+        self.setMinimumSize(640, 440)
+        self.resize(720, 520)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 16)
+        root.setSpacing(10)
+
+        heading = QLabel("Recent ledger actions")
+        heading.setFont(font(18, 600))
+        root.addWidget(heading)
+
+        subtitle = QLabel(
+            f"Newest first · last {ACTION_HISTORY_LIMIT} actions in this "
+            "ledger window. The list is cleared when the window closes."
+        )
+        subtitle.setWordWrap(True)
+        subtitle.setFont(font(12, 400))
+        subtitle.setStyleSheet(f"color:{C.MUTED};")
+        root.addWidget(subtitle)
+
+        if entries:
+            listing = QListWidget()
+            listing.setFont(font(12, 400))
+            listing.setWordWrap(True)
+            listing.setSpacing(2)
+            for when, message in reversed(entries):
+                listing.addItem(
+                    f"{when:%Y-%m-%d %H:%M:%S}  {message}"
+                )
+            root.addWidget(listing, 1)
+        else:
+            empty = QLabel("No ledger actions yet in this window.")
+            empty.setFont(font(13, 400))
+            empty.setStyleSheet(f"color:{C.MUTED};")
+            root.addWidget(empty)
+            root.addStretch(1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        close = QPushButton("Close")
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setAutoDefault(False)
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
+        root.addLayout(buttons)
+
+
 class LedgerWindow(QMainWindow):
     changed = Signal()
     activity = Signal(str)
@@ -1004,6 +1076,9 @@ class LedgerWindow(QMainWindow):
         self._match_timer.setInterval(120)
         self._match_timer.timeout.connect(self._refresh_matching_highlight)
         self._undo_stack: list[_UndoEntry] = []
+        self._action_history: deque[tuple[datetime, str]] = deque(
+            maxlen=ACTION_HISTORY_LIMIT
+        )
         self._sort_column = DATE
         self._sort_order = Qt.SortOrder.DescendingOrder
         self._sort_selection_ids: list[int] | None = None
@@ -1539,9 +1614,16 @@ class LedgerWindow(QMainWindow):
             action_layout.addWidget(button)
 
         action_layout.addStretch(1)
-        self.keyboard_hint = QLabel("↑↓ move · Enter open · Del delete")
+        self.keyboard_hint = ActionHintLabel(
+            "↑↓ move · Enter open · Del delete"
+        )
         self.keyboard_hint.setFont(font(11, 400))
         self.keyboard_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
+        self.keyboard_hint.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.keyboard_hint.setToolTip(
+            "Click to view the last 100 ledger actions in this window"
+        )
+        self.keyboard_hint.clicked.connect(self.show_action_history)
         action_layout.addWidget(self.keyboard_hint)
         action_layout.addSpacing(14)
         self.selected_label = QLabel("0 selected")
@@ -2760,6 +2842,9 @@ class LedgerWindow(QMainWindow):
                 self, "Could not create template", str(exc)
             )
             return
+        self._log_activity(
+            f"Created template from transaction: {template.name}"
+        )
         self.show_toast(f"Template saved: {template.name}")
 
     def apply_template_to_selected(self) -> None:
@@ -2813,7 +2898,15 @@ class LedgerWindow(QMainWindow):
         self._show_hint(hint)
 
     def _log_activity(self, message: str) -> None:
+        self._action_history.append((datetime.now(), message))
         self.activity.emit(message)
+
+    def show_action_history(self) -> None:
+        """Open the read-only list of actions performed in this window."""
+        dialog = LedgerActionHistoryDialog(
+            list(self._action_history), self
+        )
+        dialog.exec()
 
     # ------------------------------------------------------------------- undo
     def _push_undo(
