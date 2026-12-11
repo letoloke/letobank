@@ -512,6 +512,57 @@ class StoreTests(unittest.TestCase):
         self.assertEqual((added, skipped, duplicates), (0, 0, 2))
         self.assertEqual(len(self.store.ledger_rows(target)), 2)
 
+    def test_duplicate_fingerprints_ignore_leading_zeros(self) -> None:
+        target = self.store.add_account("Leading zero bank", "Bank", 0)
+        self.assertEqual(
+            import_fingerprint(
+                target,
+                "2026-11-06",
+                -100,
+                "PAGO INTERBANCARIO AUT 0034798",
+                "",
+            ),
+            import_fingerprint(
+                target,
+                "2026-11-06",
+                -100,
+                "PAGO INTERBANCARIO AUT 34798",
+                "",
+            ),
+        )
+        self.assertEqual(
+            import_fingerprint(
+                target,
+                "2026-11-06",
+                -100,
+                "PAGO INTERBANCARIO AUT 0853046",
+                "",
+            ),
+            import_fingerprint(
+                target,
+                "2026-11-06",
+                -100,
+                "PAGO INTERBANCARIO AUT 853046",
+                "",
+            ),
+        )
+        self.assertNotEqual(
+            import_fingerprint(
+                target,
+                "2026-11-06",
+                -100,
+                "PAGO INTERBANCARIO AUT 34798",
+                "",
+            ),
+            import_fingerprint(
+                target,
+                "2026-11-06",
+                -100,
+                "PAGO INTERBANCARIO AUT 34799",
+                "",
+            ),
+        )
+
     def test_metadata_and_transfer_pair(self) -> None:
         account = self.account("Banamex")
         destination = self.account("eCash")

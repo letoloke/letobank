@@ -21,6 +21,7 @@ from pathlib import Path
 from .csv_io import (
     header_signature,
     normalize,
+    normalize_for_duplicates,
     parse_amount,
     parse_date,
     read_csv_plan,
@@ -620,11 +621,11 @@ def import_fingerprint(
     payments that happen to share a memo. When the memo is empty the payee is
     used instead, so rows without a description still get a useful check.
     """
-    memo_key = normalize(memo)
+    memo_key = normalize_for_duplicates(memo)
     if memo_key:
         kind, text = "memo", memo_key
     else:
-        payee_key = normalize(payee)
+        payee_key = normalize_for_duplicates(payee)
         if payee_key:
             kind, text = "payee", payee_key
         else:

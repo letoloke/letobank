@@ -109,6 +109,17 @@ def normalize(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", ascii_text.lower()).strip()
 
 
+def normalize_for_duplicates(value: str) -> str:
+    """Normalize text and ignore leading zeros in numeric tokens.
+
+    Banamex and other banks sometimes drop leading zeros from authorization
+    numbers between statements (``AUT 0034798`` vs ``AUT 34798``). Both
+    identify the same payment, so duplicate checks compare them as one.
+    """
+    text = normalize(value)
+    return re.sub(r"(?<!\d)0+(\d)", r"\1", text)
+
+
 def header_signature(headers: list[str]) -> str:
     """Stable key for a set of columns, independent of order/case/accents."""
     return "|".join(sorted(normalize(header) for header in headers if normalize(header)))

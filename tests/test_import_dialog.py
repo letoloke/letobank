@@ -107,6 +107,25 @@ class ImportDialogTests(unittest.TestCase):
         self.assertFalse(dialog.import_button.isEnabled())
         dialog.deleteLater()
 
+    def test_duplicate_detection_ignores_leading_zeros_in_memo(self) -> None:
+        seed = self.write_csv(
+            "leading-zero-seed.csv",
+            ["2031-01-01,10,PAGO INTERBANCARIO AUT 0034798,"],
+        )
+        self.store.import_csv(seed, account_id=self.account.id)
+        target = self.write_csv(
+            "leading-zero-target.csv",
+            ["2031-01-01,10,PAGO INTERBANCARIO AUT 34798,"],
+        )
+        dialog = self.dialog(target)
+
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertEqual(dialog.skip_row_indexes(), {0})
+        self.assertIn("1 duplicate(s) not selected", dialog.status_label.text())
+        dialog.deleteLater()
+
     def test_multiple_rows_can_be_unchecked_at_once(self) -> None:
         target = self.write_csv(
             "bulk.csv",
