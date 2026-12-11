@@ -1121,6 +1121,7 @@ class LedgerWindow(QMainWindow):
         self._match_timer.setSingleShot(True)
         self._match_timer.setInterval(120)
         self._match_timer.timeout.connect(self._refresh_matching_highlight)
+        self._closing = False
         self._undo_stack: list[_UndoEntry] = []
         self._action_history: deque[tuple[datetime, str]] = deque(
             maxlen=ACTION_HISTORY_LIMIT
@@ -1735,9 +1736,16 @@ class LedgerWindow(QMainWindow):
         self.search_edit.selectAll()
 
     def focus_table(self) -> None:
+        if self._closing:
+            return
         if not self._selected_rows():
             self._restore_last_transaction()
         self._focus_table()
+
+    def closeEvent(self, event):  # noqa: N802
+        self._closing = True
+        self._match_timer.stop()
+        super().closeEvent(event)
 
     def set_recent_import_ids(self, transaction_ids: set[int]) -> None:
         """Mark rows imported in this session without changing the database."""
@@ -1747,6 +1755,8 @@ class LedgerWindow(QMainWindow):
         self.table.viewport().update()
 
     def _focus_table(self, select_first: bool = True) -> None:
+        if self._closing:
+            return
         if select_first and self.model.rowCount() and not self._selected_rows():
             self.table.selectRow(0)
             self.table.setCurrentIndex(self.model.index(0, PAYEE))
@@ -1816,6 +1826,8 @@ class LedgerWindow(QMainWindow):
 
     def _restore_last_transaction(self) -> bool:
         """Select the last edited transaction when the ledger opens."""
+        if self._closing:
+            return False
         transaction_id = self._remembered_transaction_id()
         if transaction_id is None:
             return False
@@ -2154,7 +2166,8 @@ class LedgerWindow(QMainWindow):
                 count = len(self._matching_ids)
                 noun = "match" if count == 1 else "matches"
                 self.keyboard_hint.setText(
-                    f"{count} exact-amount {noun} · ±35 days · read-only"
+                    f"{count} exact-amount {noun} · "
+                    f"±{ONE_TO_ONE_WINDOW_DAYS} days · read-only"
                 )
                 self.keyboard_hint.setStyleSheet(
                     f"color:{C.INFO}; font-weight:"
@@ -2162,7 +2175,8 @@ class LedgerWindow(QMainWindow):
                 )
             else:
                 self.keyboard_hint.setText(
-                    "No exact-amount match within ±35 days"
+                    "No exact-amount match within "
+                    f"±{ONE_TO_ONE_WINDOW_DAYS} days"
                 )
                 self.keyboard_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
             return
@@ -2199,7 +2213,7 @@ class LedgerWindow(QMainWindow):
             self.keyboard_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
 
     def _refresh_highlight(self) -> None:
-        """Highlight exact subsets for one row, or Alt+V matches for several."""
+        """Highlight subsets or one-to-one pairs, or Alt+V matches."""
         self._match_timer.stop()
         self._matching_ids = set()
         self.delegate.matching_ids = set()

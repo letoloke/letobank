@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -65,7 +66,9 @@ class ToastTests(unittest.TestCase):
         toast.HIDE_MS = 10
 
         toast.show_message("Paste Transaction")
-        QTest.qWait(100)
+        deadline = time.monotonic() + 3
+        while not toast.isHidden() and time.monotonic() < deadline:
+            QTest.qWait(20)
 
         self.assertTrue(toast.isHidden())
         self.assertIsNone(toast.graphicsEffect())

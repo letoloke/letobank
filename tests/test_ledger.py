@@ -1470,6 +1470,17 @@ class LedgerHintTests(unittest.TestCase):
         self.window._refresh_matching_highlight()
         self.assertIn("7 days before", self.window.keyboard_hint.text())
 
+    def test_match_mode_actions_are_exclusive(self) -> None:
+        self.window.act_match_one_to_one.trigger()
+        self.assertTrue(self.window.act_match_one_to_one.isChecked())
+        self.assertFalse(self.window.act_match_subset.isChecked())
+        self.assertEqual(self.window._match_mode, "one_to_one")
+
+        self.window.act_match_subset.trigger()
+        self.assertFalse(self.window.act_match_one_to_one.isChecked())
+        self.assertTrue(self.window.act_match_subset.isChecked())
+        self.assertEqual(self.window._match_mode, "subset")
+
     def test_amount_search_filters_signed_amounts_and_ranges(self) -> None:
         self.window.search_edit.setText("amount:-400")
         self.assertEqual(
