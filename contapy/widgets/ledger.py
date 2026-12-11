@@ -68,6 +68,7 @@ from .icons import (
 )
 from .import_dialog import CsvImportDialog
 from .rules import TemplatesDialog
+from .toast import Toast
 
 ROWS = 11
 FLAG, DATE, PAYEE, CATEGORY, TAGS, NUMBER, STATUS, EXPENSE, INCOME, BALANCE, MEMO = range(ROWS)
@@ -1019,6 +1020,7 @@ class LedgerWindow(QMainWindow):
         )
         self.setStyleSheet(f"QMainWindow {{ background: {C.BG}; }}")
 
+        self.toast = Toast(self)
         self._build_menus()
         self._build_ui()
         self.model.combined_amount = self._combined_amount
@@ -1035,13 +1037,24 @@ class LedgerWindow(QMainWindow):
                 return "Payment"
         return HEADERS[column]
 
+    def _toast_action(self, action: QAction) -> None:
+        action.triggered.connect(
+            lambda _checked=False, target=action: self.show_toast(
+                target.text()
+            )
+        )
+
     def _action(self, text: str, slot, shortcut: str | None = None) -> QAction:
         action = QAction(text, self)
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
+        self._toast_action(action)
         action.triggered.connect(lambda _checked=False: slot())
         self.addAction(action)
         return action
+
+    def show_toast(self, text: str) -> None:
+        self.toast.show_message(text)
 
     def _build_menus(self) -> None:
         bar = self.menuBar()
@@ -1074,12 +1087,14 @@ class LedgerWindow(QMainWindow):
         self.act_copy = QAction("Copy Transaction", self)
         self.act_copy.setShortcut(QKeySequence("Ctrl+C"))
         self.act_copy.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._toast_action(self.act_copy)
         self.act_copy.triggered.connect(
             lambda _checked=False: self.copy_transactions()
         )
         self.act_paste = QAction("Paste Transaction", self)
         self.act_paste.setShortcut(QKeySequence("Ctrl+V"))
         self.act_paste.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._toast_action(self.act_paste)
         self.act_paste.triggered.connect(
             lambda _checked=False: self.paste_transactions()
         )
@@ -1088,6 +1103,7 @@ class LedgerWindow(QMainWindow):
         self.act_copy_memo.setShortcutContext(
             Qt.ShortcutContext.WidgetWithChildrenShortcut
         )
+        self._toast_action(self.act_copy_memo)
         self.act_copy_memo.triggered.connect(
             lambda _checked=False: self.copy_memos()
         )
@@ -1096,6 +1112,7 @@ class LedgerWindow(QMainWindow):
         self.act_copy_amount.setShortcutContext(
             Qt.ShortcutContext.WidgetWithChildrenShortcut
         )
+        self._toast_action(self.act_copy_amount)
         self.act_copy_amount.triggered.connect(
             lambda _checked=False: self.copy_amounts()
         )
@@ -1121,6 +1138,7 @@ class LedgerWindow(QMainWindow):
         )
         self.act_combined_amount.setCheckable(True)
         self.act_combined_amount.setChecked(self._combined_amount)
+        self._toast_action(self.act_combined_amount)
         self.act_combined_amount.toggled.connect(
             self._set_combined_amount
         )
@@ -1131,6 +1149,7 @@ class LedgerWindow(QMainWindow):
             action = QAction(self._column_label(column), self)
             action.setCheckable(True)
             action.setChecked(column in self._visible_columns)
+            self._toast_action(action)
             action.toggled.connect(
                 lambda checked, col=column: self._set_column_visible(
                     col, checked
@@ -1398,9 +1417,12 @@ class LedgerWindow(QMainWindow):
         self.table.customContextMenuRequested.connect(self._show_context_menu)
         self.edit_key = QShortcut(QKeySequence("E"), self.table)
         self.edit_key.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        self.edit_key.activated.connect(self.edit_transaction)
+        self.edit_key.activated.connect(self.act_edit.trigger)
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         self.search_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        self.search_shortcut.activated.connect(
+            lambda: self.show_toast("Search")
+        )
         self.search_shortcut.activated.connect(self._focus_search)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(27)

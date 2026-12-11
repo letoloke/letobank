@@ -19,7 +19,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QDialog,
-    QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -68,7 +67,7 @@ from .nubank import transform as transform_nubank
 from .models import ScheduledItem
 from .activity import ActivityLog, activity_log_path, transaction_detail
 from .money import money
-from .theme import C, apply_theme, font, radius, select_theme, set_font_override
+from .theme import C, apply_theme, font, select_theme, set_font_override
 from .widgets.accounts import AccountsPanel
 from .branding import APP_NAME
 from .widgets.budgets import BudgetWindow, BudgetsPanel
@@ -91,6 +90,7 @@ from .widgets.dialogs import (
     about_text,
 )
 from .widgets.scheduled import ScheduledPanel
+from .widgets.toast import Toast
 from .widgets.toolbar import AppToolbar
 
 
@@ -123,10 +123,6 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._wire()
         self.refresh_all()
-
-        self._toast_timer = QTimer(self)
-        self._toast_timer.setSingleShot(True)
-        self._toast_timer.timeout.connect(self._hide_toast)
 
         # Deferred so the splitter has its new width after a resize.
         self._charts_timer = QTimer(self)
@@ -435,17 +431,7 @@ class MainWindow(QMainWindow):
         self.vsplit.setSizes([412, 349])
         self.bottom_split.setSizes([1080, 720])
 
-        self.toast = QLabel(self)
-        self.toast.setObjectName("toast")
-        self.toast.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.toast.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.toast.setFont(font(13, 400))
-        self.toast.setStyleSheet(
-            f"QLabel#toast {{ background:{C.TOOLTIP_BG}; color:{C.TOOLTIP_TEXT};"
-            f" border:1px solid {C.TOOLTIP_BORDER};"
-            f"border-radius:{radius(6)}; padding:8px 16px; }}"
-        )
-        self.toast.hide()
+        self.toast = Toast(self)
 
     def _wire(self) -> None:
         self.toolbar.newTransaction.connect(self.new_transaction)
@@ -2006,22 +1992,7 @@ class MainWindow(QMainWindow):
         self.act_revert_import.setEnabled(self.store.last_import() is not None)
 
     def show_toast(self, text: str) -> None:
-        self.toast.setText(text)
-        self.toast.adjustSize()
-        self._position_toast()
-        self.toast.show()
-        self.toast.raise_()
-        self._toast_timer.start(2600)
-
-    def _hide_toast(self) -> None:
-        self.toast.hide()
-
-    def _position_toast(self) -> None:
-        if not hasattr(self, "toast"):
-            return
-        x = max(12, (self.width() - self.toast.width()) // 2)
-        y = max(12, self.height() - self.toast.height() - 66)
-        self.toast.move(x, y)
+        self.toast.show_message(text)
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
@@ -2043,7 +2014,6 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
-        self._position_toast()
         if hasattr(self, "_charts_timer"):
             self._charts_timer.start(0)
 
