@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
 from ..activity import transaction_detail
 from ..config import ledger_status_choice
 from ..dates import format_date
-from ..db import DataStore
+from ..db import DataStore, source_tags_last
 from ..models import Account, Balance, SplitDraft, TransactionDraft, TransactionRow
 from ..money import money
 from ..portal import choose_file, save_file
@@ -127,14 +127,14 @@ def display_tags(row: TransactionRow) -> str:
     """Stored tags plus a derived ``source->target`` label for transfers."""
     tags = row.tags.strip()
     if not row.transfer_label:
-        return tags
+        return source_tags_last(tags)
     kept = [
         part
         for part in tags.split()
         if part.strip(",;").casefold() != "transfer"
     ]
     kept.append(row.transfer_label)
-    return " ".join(kept)
+    return source_tags_last(" ".join(kept))
 
 
 def category_text_color(

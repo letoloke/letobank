@@ -449,6 +449,16 @@ def without_source_tags(tags: str) -> list[str]:
     return [part for part in (tags or "").split() if not is_source_tag(part)]
 
 
+def source_tags_last(tags: str) -> str:
+    """Return tags with every permanent ``src…`` marker at the end."""
+    parts = (tags or "").split()
+    if not parts:
+        return ""
+    regular = [part for part in parts if not is_source_tag(part)]
+    sources = [part for part in parts if is_source_tag(part)]
+    return " ".join([*regular, *sources])
+
+
 def with_source_tag(tags: str, source_tag: str) -> str:
     """Add one import source tag, replacing any other ``src…`` marker."""
     parts = without_source_tags(tags)
@@ -471,13 +481,13 @@ def with_source_tags(previous: str, tags: str) -> str:
 
 
 def with_transfer_tag(tags: str) -> str:
-    """Return tags with the permanent transfer tag included once."""
+    """Return tags with ``transfer`` once, before any permanent source tag."""
     parts = [
         part
         for part in (tags or "").split()
         if part.strip(",;").casefold() != TRANSFER_TAG
     ]
-    return " ".join([*parts, TRANSFER_TAG]) if parts else TRANSFER_TAG
+    return source_tags_last(" ".join([*parts, TRANSFER_TAG]))
 
 
 def _rule_condition_data(condition: RuleCondition) -> dict:
@@ -660,6 +670,7 @@ class DataStore:
             self.conn.executescript(SCHEMA)
             self._migrate()
             self._refresh_transfer_tags()
+            self._refresh_source_tag_order()
             self._reconcile_loan_transactions()
             self.conn.commit()
             if seed:
@@ -804,6 +815,24 @@ class DataStore:
                 self.conn.execute(
                     "UPDATE transactions SET tags=? WHERE id=?",
                     (tagged, row["id"]),
+                )
+                changed = True
+        if changed:
+            self.conn.commit()
+
+    def _refresh_source_tag_order(self) -> None:
+        """Move permanent ``src…`` markers to the end of older tag strings."""
+        rows = self.conn.execute(
+            "SELECT id, tags FROM transactions WHERE tags LIKE '%src%'"
+        ).fetchall()
+        changed = False
+        for row in rows:
+            current = str(row["tags"] or "")
+            ordered = source_tags_last(current)
+            if ordered != current:
+                self.conn.execute(
+                    "UPDATE transactions SET tags=? WHERE id=?",
+                    (ordered, row["id"]),
                 )
                 changed = True
         if changed:
@@ -3440,7 +3469,7 @@ class DataStore:
     ) -> int:
         if apply_rules and not draft.splits:
             draft = self.apply_rules(draft)
-        tags = draft.tags.strip()
+        tags = source_tags_last(draft.tags.strip())
         if source_tag:
             tags = with_source_tag(tags, source_tag)
         cleared = draft.reconciled or draft.cleared

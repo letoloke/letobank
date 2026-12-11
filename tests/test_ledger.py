@@ -48,6 +48,7 @@ from contapy.widgets.ledger import (
     LedgerWindow,
     category_text_color,
     date_bounds,
+    display_tags,
     exact_amount_ids,
     matching_subset_ids,
     one_to_one_match_ids,
@@ -115,6 +116,22 @@ class CategoryColorTests(unittest.TestCase):
         uncategorized = row(2, -10, voided=True)
         color = category_text_color(uncategorized, QColor("#ffffff"), False)
         self.assertEqual(color.name(), QColor(C.MUTED).name())
+
+
+class DisplayTagsTests(unittest.TestCase):
+    def test_source_tag_stays_last_with_regular_tags(self) -> None:
+        item = row(1, -10)
+        item.tags = "coffee srcCSV work"
+        self.assertEqual(display_tags(item), "coffee work srcCSV")
+
+    def test_transfer_label_comes_before_the_source_tag(self) -> None:
+        item = row(1, -10)
+        item.tags = "coffee transfer srcCSV"
+        item.transfer_label = "Checking->Savings"
+        self.assertEqual(
+            display_tags(item),
+            "coffee Checking->Savings srcCSV",
+        )
 
 
 class LedgerHintTests(unittest.TestCase):

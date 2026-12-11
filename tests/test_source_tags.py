@@ -9,8 +9,10 @@ from pathlib import Path
 from contapy.db import (
     DataStore,
     is_source_tag,
+    source_tags_last,
     with_source_tag,
     with_source_tags,
+    with_transfer_tag,
 )
 from contapy.models import Rule, Template, TransactionDraft
 
@@ -39,6 +41,32 @@ class SourceTagHelperTests(unittest.TestCase):
             with_source_tag("coffee srcOld", "srcCSV"),
             "coffee srcCSV",
         )
+
+    def test_source_tag_is_always_last(self) -> None:
+        self.assertEqual(
+            with_source_tags("coffee srcCSV", "work travel"),
+            "work travel srcCSV",
+        )
+        self.assertEqual(
+            source_tags_last("srcCSV coffee work"),
+            "coffee work srcCSV",
+        )
+        self.assertEqual(
+            source_tags_last("coffee srcCSV work srcAirbnb"),
+            "coffee work srcCSV srcAirbnb",
+        )
+
+    def test_transfer_tag_stays_before_the_source_tag(self) -> None:
+        self.assertEqual(
+            with_transfer_tag("coffee srcCSV"),
+            "coffee transfer srcCSV",
+        )
+        self.assertEqual(
+            with_transfer_tag("coffee srcCSV transfer"),
+            "coffee transfer srcCSV",
+        )
+        self.assertEqual(with_transfer_tag("srcCSV"), "transfer srcCSV")
+        self.assertEqual(with_transfer_tag(""), "transfer")
 
 
 class SourceTagStoreTests(unittest.TestCase):
@@ -69,6 +97,38 @@ class SourceTagStoreTests(unittest.TestCase):
         transaction_id = self.import_row()
         row = self.store.transaction(transaction_id)
         self.assertEqual(row.tags, "coffee srcCSV")
+
+    def test_existing_source_tags_are_moved_to_the_end_on_open(self) -> None:
+        transaction_id = self.import_row()
+        self.store.conn.execute(
+            "UPDATE transactions SET tags=? WHERE id=?",
+            ("srcCSV coffee", transaction_id),
+        )
+        self.store.conn.commit()
+        self.store.close()
+
+        self.store = DataStore(self.root / "source.db", seed=False)
+        self.addCleanup(self.store.close)
+        self.assertEqual(
+            self.store.transaction(transaction_id).tags,
+            "coffee srcCSV",
+        )
+
+    def test_manual_add_keeps_source_tags_last(self) -> None:
+        transaction_id = self.store.add_transaction(
+            TransactionDraft(
+                date="2026-02-14",
+                account_id=self.account,
+                payee="Manual",
+                category_id=None,
+                amount=-1,
+                tags="srcCSV coffee",
+            )
+        )
+        self.assertEqual(
+            self.store.transaction(transaction_id).tags,
+            "coffee srcCSV",
+        )
 
     def test_source_tag_survives_transaction_edit(self) -> None:
         transaction_id = self.import_row()
