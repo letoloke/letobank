@@ -22,6 +22,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction,
+    QActionGroup,
     QColor,
     QFontMetrics,
     QKeySequence,
@@ -105,6 +106,7 @@ COMBINED_SETTING = "ledger_combined_amount"
 FILTER_DAY = 24
 CUSTOM_RANGE = "Custom range…"
 UNDO_LIMIT = 50
+ONE_TO_ONE_WINDOW_DAYS = 35
 ACTION_HISTORY_LIMIT = 100
 _COPIED_TRANSACTIONS: list[TransactionDraft] = []
 
@@ -290,6 +292,49 @@ def exact_amount_ids(
         and (include_voided or not row.voided)
         and abs(row.amount - total) <= tolerance
     ]
+
+
+def one_to_one_match_ids(
+    rows: list[TransactionRow],
+    target_id: int,
+    window_days: int = ONE_TO_ONE_WINDOW_DAYS,
+    tolerance: float = 0.005,
+) -> list[int]:
+    """Ids of single rows with the same absolute amount within the window.
+
+    Sign is ignored, so an expense matches an income of the same magnitude.
+    Voided rows are included like any other candidate, while split children
+    and zero amounts are skipped. Unlike :func:`matching_subset_ids`, no
+    combination of rows is considered: every returned id pairs with the
+    target on its own. The window is inclusive and reaches ``window_days``
+    before and after the target date.
+    """
+    target = next((row for row in rows if row.id == target_id), None)
+    if target is None:
+        return []
+    try:
+        target_day = date.fromisoformat(target.date)
+    except (TypeError, ValueError):
+        return []
+    target_amount = abs(target.amount)
+    if target_amount <= tolerance:
+        return []
+    matches: list[int] = []
+    for row in rows:
+        if row.id == target_id or row.is_split_child:
+            continue
+        if abs(row.amount) <= tolerance:
+            continue
+        if abs(abs(row.amount) - target_amount) > tolerance:
+            continue
+        try:
+            row_day = date.fromisoformat(row.date)
+        except (TypeError, ValueError):
+            continue
+        if abs((row_day - target_day).days) > window_days:
+            continue
+        matches.append(row.id)
+    return matches
 
 
 @dataclass(frozen=True)
@@ -1070,6 +1115,7 @@ class LedgerWindow(QMainWindow):
         self._highlight_live_ids: set[int] = set()
         self._highlight_voided_ids: set[int] = set()
         self._matching_ids: set[int] = set()
+        self._match_mode = "subset"
         self._suspend_highlight = False
         self._match_timer = QTimer(self)
         self._match_timer.setSingleShot(True)
@@ -1268,6 +1314,18 @@ class LedgerWindow(QMainWindow):
         self.act_highlight_matches.setCheckable(True)
         self.act_highlight_matches.setChecked(True)
         tools_menu.addAction(self.act_highlight_matches)
+
+        self.match_mode_group = QActionGroup(self)
+        self.match_mode_group.setExclusive(True)
+        self.act_match_one_to_one = QAction("Exact amount (one-to-one)", self)
+        self.act_match_one_to_one.setCheckable(True)
+        self.act_match_subset = QAction("Subset sum (current)", self)
+        self.act_match_subset.setCheckable(True)
+        self.act_match_subset.setChecked(True)
+        for action in (self.act_match_one_to_one, self.act_match_subset):
+            action.triggered.connect(self._match_mode_changed)
+            self.match_mode_group.addAction(action)
+            tools_menu.addAction(action)
 
         tools_menu.addSeparator()
         apply_menu = tools_menu.addMenu("Apply Rules")
@@ -2064,6 +2122,14 @@ class LedgerWindow(QMainWindow):
             self.delegate.matching_ids = set()
         self._refresh_highlight()
 
+    def _match_mode_changed(self, _checked: bool = False) -> None:
+        self._match_mode = (
+            "one_to_one"
+            if self.act_match_one_to_one.isChecked()
+            else "subset"
+        )
+        self._refresh_highlight()
+
     def _refresh_matching_highlight(self) -> None:
         if self._suspend_highlight:
             return
@@ -2078,6 +2144,28 @@ class LedgerWindow(QMainWindow):
             self._set_normal_hint()
             return
         target = selected[0]
+        if self._match_mode == "one_to_one":
+            self._matching_ids = set(
+                one_to_one_match_ids(self.model.rows, target.id)
+            )
+            self.delegate.matching_ids = self._matching_ids
+            self.table.viewport().update()
+            if self._matching_ids:
+                count = len(self._matching_ids)
+                noun = "match" if count == 1 else "matches"
+                self.keyboard_hint.setText(
+                    f"{count} exact-amount {noun} · ±35 days · read-only"
+                )
+                self.keyboard_hint.setStyleSheet(
+                    f"color:{C.INFO}; font-weight:"
+                    f"{200 if terminal_theme() else 600};"
+                )
+            else:
+                self.keyboard_hint.setText(
+                    "No exact-amount match within ±35 days"
+                )
+                self.keyboard_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
+            return
         result = matching_subset_ids(self.model.rows, target.id)
         self._matching_ids = set(result.ids)
         self.delegate.matching_ids = self._matching_ids

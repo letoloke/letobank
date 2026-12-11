@@ -50,6 +50,7 @@ from contapy.widgets.ledger import (
     date_bounds,
     exact_amount_ids,
     matching_subset_ids,
+    one_to_one_match_ids,
 )
 
 
@@ -1432,6 +1433,43 @@ class LedgerHintTests(unittest.TestCase):
         self.window._toggle_highlight_matches()
         self.assertEqual(self.window._matching_ids, set())
 
+    def test_one_to_one_mode_highlights_exact_amount_pairs(self) -> None:
+        self.store.add_transaction(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=self.window.account_id,
+                payee="Refund",
+                category_id=None,
+                amount=600,
+            )
+        )
+        self.window.reload()
+        self.window.status_combo.setCurrentIndex(0)
+
+        self.window.act_match_one_to_one.setChecked(True)
+        self.window._match_mode_changed()
+
+        by_amount = {row.amount: row.id for row in self.window.model.rows}
+        self.window._select_ids([by_amount[-600.0]])
+        self.window._refresh_matching_highlight()
+
+        self.assertEqual(self.window._matching_ids, {by_amount[600.0]})
+        self.assertFalse(self.window.act_void_highlighted.isEnabled())
+        hint = self.window.keyboard_hint.text()
+        self.assertIn("1 exact-amount match", hint)
+        self.assertIn("±35 days", hint)
+        self.assertIn("read-only", hint)
+
+        self.window.act_highlight_matches.setChecked(False)
+        self.window._toggle_highlight_matches()
+        self.assertEqual(self.window._matching_ids, set())
+
+        self.window.act_highlight_matches.setChecked(True)
+        self.window.act_match_subset.setChecked(True)
+        self.window._match_mode_changed()
+        self.window._refresh_matching_highlight()
+        self.assertIn("7 days before", self.window.keyboard_hint.text())
+
     def test_amount_search_filters_signed_amounts_and_ranges(self) -> None:
         self.window.search_edit.setText("amount:-400")
         self.assertEqual(
@@ -1829,6 +1867,66 @@ class MatchingSubsetTests(unittest.TestCase):
 
         self.assertEqual(result.ids, frozenset())
         self.assertEqual(result.subset_count, 0)
+
+
+class OneToOneMatchTests(unittest.TestCase):
+    @staticmethod
+    def dated(
+        row_id: int,
+        amount: float,
+        day: str,
+        voided: bool = False,
+    ) -> TransactionRow:
+        item = row(row_id, amount, voided=voided)
+        item.date = day
+        return item
+
+    def test_pairs_single_rows_and_ignores_sign(self) -> None:
+        rows = [
+            self.dated(1, -500, "2026-02-14"),
+            self.dated(2, 500, "2026-02-15"),
+            self.dated(3, -499.99, "2026-02-14"),
+            self.dated(4, -500, "2026-02-13"),
+        ]
+        self.assertEqual(one_to_one_match_ids(rows, 1), [2, 4])
+
+    def test_window_is_35_days_before_and_after_inclusive(self) -> None:
+        rows = [
+            self.dated(1, -500, "2026-02-14"),
+            self.dated(2, -500, "2026-01-10"),
+            self.dated(3, -500, "2026-03-21"),
+            self.dated(4, -500, "2026-01-09"),
+            self.dated(5, -500, "2026-03-22"),
+        ]
+        self.assertEqual(one_to_one_match_ids(rows, 1), [2, 3])
+
+    def test_includes_voided_rows_and_voided_targets(self) -> None:
+        rows = [
+            self.dated(1, -500, "2026-02-14", voided=True),
+            self.dated(2, -500, "2026-02-14", voided=True),
+        ]
+        self.assertEqual(one_to_one_match_ids(rows, 1), [2])
+
+    def test_skips_split_children_and_zero_amounts(self) -> None:
+        child = self.dated(2, -500, "2026-02-14")
+        child.is_split_child = True
+        rows = [
+            self.dated(1, -500, "2026-02-14"),
+            child,
+            self.dated(3, 0, "2026-02-14"),
+            self.dated(4, 500, "2026-02-14"),
+        ]
+        self.assertEqual(one_to_one_match_ids(rows, 1), [4])
+        self.assertEqual(one_to_one_match_ids(rows, 3), [])
+
+    def test_no_match_returns_empty(self) -> None:
+        rows = [
+            self.dated(1, -500, "2026-02-14"),
+            self.dated(2, -499.98, "2026-02-14"),
+            self.dated(3, -600, "2026-02-14"),
+        ]
+        self.assertEqual(one_to_one_match_ids(rows, 1), [])
+        self.assertEqual(one_to_one_match_ids(rows, 99), [])
 
 
 if __name__ == "__main__":
