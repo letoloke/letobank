@@ -67,7 +67,7 @@ from .icons import (
     draw_void,
 )
 from .import_dialog import CsvImportDialog
-from .rules import TemplatesDialog
+from .rules import TemplateFromTransactionDialog, TemplatesDialog
 from .toast import Toast
 
 ROWS = 11
@@ -1066,6 +1066,10 @@ class LedgerWindow(QMainWindow):
         self.act_apply_template = self._action(
             "Apply Template…", self.apply_template_to_selected, "Ctrl+T"
         )
+        self.act_create_template = self._action(
+            "Create Template from Transaction…",
+            self.create_template_from_transaction,
+        )
         self.act_inherit = self._action("Inherit Transaction…", self.inherit_transaction, "Ctrl+D")
         self.act_delete = self._action("Delete Transaction", self.delete_transaction)
         self.act_select_all = self._action("Select All", self._select_all)
@@ -1127,6 +1131,7 @@ class LedgerWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addAction(self.act_edit)
         edit_menu.addAction(self.act_apply_template)
+        edit_menu.addAction(self.act_create_template)
         edit_menu.addAction(self.act_inherit)
         edit_menu.addAction(self.act_delete)
         edit_menu.addSeparator()
@@ -2137,6 +2142,7 @@ class LedgerWindow(QMainWindow):
             self.act_delete,
         ):
             action.setEnabled(has_selection)
+        self.act_create_template.setEnabled(len(selected) == 1)
         self.act_copy.setEnabled(has_selection)
         self.act_copy_memo.setEnabled(has_selection)
         self.act_copy_amount.setEnabled(has_selection)
@@ -2158,9 +2164,11 @@ class LedgerWindow(QMainWindow):
                 selection.setCurrentIndex(
                     index, QItemSelectionModel.SelectionFlag.NoUpdate
                 )
+        self._update_buttons()
         menu = QMenu(self)
         menu.addAction(self.act_edit)
         menu.addAction(self.act_apply_template)
+        menu.addAction(self.act_create_template)
         menu.addAction(self.act_inherit)
         menu.addAction(self.act_delete)
         menu.addSeparator()
@@ -2731,6 +2739,28 @@ class LedgerWindow(QMainWindow):
         self._apply_rules_to_rows(
             parents, "transaction(s) in this account"
         )
+
+    def create_template_from_transaction(self) -> None:
+        """Create a saved template from exactly one selected transaction."""
+        selected = self._selected_rows()
+        if len(selected) != 1:
+            return
+        dialog = TemplateFromTransactionDialog(
+            self.store, selected[0], self
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        template = dialog.template()
+        if template is None:
+            return
+        try:
+            self.store.add_template(template)
+        except Exception as exc:
+            QMessageBox.warning(
+                self, "Could not create template", str(exc)
+            )
+            return
+        self.show_toast(f"Template saved: {template.name}")
 
     def apply_template_to_selected(self) -> None:
         """Apply a template to the selected transactions."""

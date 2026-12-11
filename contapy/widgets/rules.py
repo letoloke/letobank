@@ -34,7 +34,13 @@ from PySide6.QtWidgets import (
 )
 
 from ..db import DataStore
-from ..models import Rule, RuleCondition, Template, ordered_categories
+from ..models import (
+    Rule,
+    RuleCondition,
+    Template,
+    TransactionRow,
+    ordered_categories,
+)
 from ..portal import choose_file
 from ..search_text import fold_search
 from ..theme import C, font, radius, terminal_theme
@@ -93,6 +99,23 @@ TEMPLATE_STATUS_CHOICES: list[tuple[str, str]] = [
 TEMPLATE_STATUS_LABELS = {
     value: label for label, value in TEMPLATE_STATUS_CHOICES if value
 }
+
+
+def template_status_for(
+    row: TransactionRow,
+) -> tuple[str, str]:
+    """Map one transaction's flags to the single status a template can hold."""
+    if row.voided:
+        return "voided", TEMPLATE_STATUS_LABELS["voided"]
+    if row.reconciled:
+        return "reconciled", TEMPLATE_STATUS_LABELS["reconciled"]
+    if row.cleared:
+        return "cleared", TEMPLATE_STATUS_LABELS["cleared"]
+    if row.remind:
+        return "remind", TEMPLATE_STATUS_LABELS["remind"]
+    if row.flagged:
+        return "flagged", TEMPLATE_STATUS_LABELS["flagged"]
+    return "", "No status"
 
 
 class _AssignmentFieldsMixin:
@@ -812,6 +835,189 @@ class TemplateDialog(_AssignmentFieldsMixin, QDialog):
                 "Fill in at least one of Payee, Category, Payment, Tags or Notes.",
             )
             return
+        self._template = template
+        super().accept()
+
+    def template(self) -> Template | None:
+        return self._template
+
+
+class TemplateFromTransactionDialog(QDialog):
+    """Create a template by choosing fields from one existing transaction."""
+
+    FIELD_NAMES = ("Payee", "Category", "Payment", "Tags", "Status", "Memo")
+
+    def __init__(
+        self,
+        store: DataStore,
+        transaction: TransactionRow,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.store = store
+        self.transaction = transaction
+        self._template: Template | None = None
+        self.checks: dict[str, QCheckBox] = {}
+        self.value_labels: dict[str, QLabel] = {}
+        self.setWindowTitle("Create Template from Transaction")
+        self.setModal(True)
+        self.setMinimumWidth(640)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 16)
+        root.setSpacing(10)
+
+        heading = QLabel("Create template")
+        heading.setFont(font(18, 600))
+        root.addWidget(heading)
+
+        intro = QLabel(
+            "Choose the values from this transaction to store in a reusable "
+            "template. Unchecked fields are left out; empty fields cannot be "
+            "selected."
+        )
+        intro.setWordWrap(True)
+        intro.setFont(font(13, 400))
+        intro.setStyleSheet(f"color:{C.MUTED};")
+        root.addWidget(intro)
+
+        name_row = QHBoxLayout()
+        name_row.setSpacing(8)
+        name_row.addWidget(_label("Name"))
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText(
+            "Template name, e.g. Coffee shop"
+        )
+        name_row.addWidget(self.name_edit, 1)
+        root.addLayout(name_row)
+
+        section, section_layout = _section(
+            "Fields to include",
+            "The values below come from the selected transaction. Uncheck a "
+            "field to leave it out of the template.",
+            self,
+        )
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
+        status_value, status_label = template_status_for(transaction)
+        category_value = (
+            transaction.category_name.strip()
+            if transaction.category_id is not None
+            else ""
+        )
+        category_label = category_value or "Uncategorized"
+        values = (
+            ("Payee", transaction.payee.strip(), transaction.payee.strip()),
+            ("Category", category_value, category_label),
+            ("Payment", transaction.payment.strip(), transaction.payment.strip()),
+            ("Tags", transaction.tags.strip(), transaction.tags.strip()),
+            ("Status", status_value, status_label),
+            ("Memo", transaction.memo.strip(), transaction.memo.strip()),
+        )
+        for row_index, (name, value, display) in enumerate(values):
+            check = QCheckBox(name)
+            check.setFont(font(13, 500))
+            check.setChecked(bool(value))
+            check.setEnabled(bool(value))
+            if name == "Status":
+                check.setToolTip(
+                    "Templates store one status. Voided, reconciled, cleared, "
+                    "remind and flagged are checked in that order."
+                )
+            label = QLabel(display or "—")
+            label.setWordWrap(True)
+            label.setFont(font(13, 400))
+            label.setStyleSheet(
+                f"color:{C.TEXT_SOFT if value else C.MUTED_DARK};"
+            )
+            check.toggled.connect(
+                lambda checked, target=label: target.setStyleSheet(
+                    f"color:{C.TEXT_SOFT if checked else C.MUTED_DARK};"
+                )
+            )
+            grid.addWidget(check, row_index, 0)
+            grid.addWidget(label, row_index, 1)
+            self.checks[name] = check
+            self.value_labels[name] = label
+        section_layout.addLayout(grid)
+        root.addWidget(section)
+
+        buttons = QDialogButtonBox()
+        cancel = buttons.addButton(
+            "Cancel", QDialogButtonBox.ButtonRole.RejectRole
+        )
+        save = buttons.addButton(
+            "Save", QDialogButtonBox.ButtonRole.AcceptRole
+        )
+        for button in (cancel, save):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel.setAutoDefault(False)
+        save.setProperty("role", "primary")
+        save.setAutoDefault(True)
+        save.setDefault(True)
+        buttons.rejected.connect(self.reject)
+        buttons.accepted.connect(self.accept)
+        root.addWidget(buttons)
+        self.name_edit.setFocus()
+
+    def accept(self) -> None:  # noqa: N802
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(
+                self, "Incomplete template", "Give the template a name."
+            )
+            return
+        if not any(check.isChecked() for check in self.checks.values()):
+            QMessageBox.warning(
+                self,
+                "Incomplete template",
+                "Fill in at least one of Payee, Category, Payment, Tags or "
+                "Notes.",
+            )
+            return
+        status_value, _label_text = template_status_for(self.transaction)
+        template = Template(
+            name=name,
+            payee=(
+                self.transaction.payee.strip()
+                if self.checks["Payee"].isChecked()
+                else ""
+            ),
+            payee_overwrite=False,
+            category_id=(
+                self.transaction.category_id
+                if self.checks["Category"].isChecked()
+                else None
+            ),
+            category_set=self.checks["Category"].isChecked(),
+            category_overwrite=False,
+            payment=(
+                self.transaction.payment.strip()
+                if self.checks["Payment"].isChecked()
+                else ""
+            ),
+            payment_overwrite=False,
+            tags=(
+                self.transaction.tags.strip()
+                if self.checks["Tags"].isChecked()
+                else ""
+            ),
+            tags_overwrite=False,
+            tags_mode="empty",
+            memo=(
+                self.transaction.memo.strip()
+                if self.checks["Memo"].isChecked()
+                else ""
+            ),
+            memo_mode="empty",
+            status=(
+                status_value
+                if self.checks["Status"].isChecked()
+                else ""
+            ),
+        )
         self._template = template
         super().accept()
 
