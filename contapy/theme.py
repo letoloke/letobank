@@ -528,6 +528,9 @@ def stylesheet() -> str:
         border-color: {C.FOCUS_BORDER};
         image: url("{check}");
     }}
+    QCheckBox::indicator:focus {{
+        border-color: {C.CHECK_HOVER};
+    }}
     QTableView {{
         background: {C.PANEL};
         color: {C.TEXT};
