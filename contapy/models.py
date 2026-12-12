@@ -244,6 +244,7 @@ class TransactionRow:
     payment: str = ""
     number: str = ""
     tags: str = ""
+    source: str = ""
     transfer_id: str | None = None
     transfer_label: str = ""
     balance: float = 0.0
@@ -312,6 +313,7 @@ class TransactionDraft:
     payment: str = ""
     number: str = ""
     tags: str = ""
+    source: str = ""
     transfer_account_id: int | None = None
     transfer_id: str | None = None
     scheduled: bool = False

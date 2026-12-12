@@ -1401,7 +1401,7 @@ class MainWindow(QMainWindow):
             self._import_csv_path(
                 documents[0],
                 source_name=documents[0].name,
-                source_tag="srcCSV",
+                source="CSV",
                 documents=documents,
             )
             return
@@ -1417,7 +1417,7 @@ class MainWindow(QMainWindow):
                 note=f"{len(documents)} CSV documents",
                 source_name=self._documents_label(documents, "CSV"),
                 documents=documents,
-                source_tag="srcCSV",
+                source="CSV",
             )
 
     def _import_transformed_documents(
@@ -1427,7 +1427,7 @@ class MainWindow(QMainWindow):
         folder: Path,
         note: str,
         source_name: str,
-        source_tag: str,
+        source: str,
         documents: list[Path],
         credit_card_statement: bool = False,
     ) -> None:
@@ -1436,7 +1436,7 @@ class MainWindow(QMainWindow):
                 converted[0],
                 note=note,
                 source_name=source_name,
-                source_tag=source_tag,
+                source=source,
                 documents=documents,
                 credit_card_statement=credit_card_statement,
             )
@@ -1451,7 +1451,7 @@ class MainWindow(QMainWindow):
             target,
             note=note,
             source_name=source_name,
-            source_tag=source_tag,
+            source=source,
             documents=documents,
             credit_card_statement=credit_card_statement,
         )
@@ -1493,7 +1493,7 @@ class MainWindow(QMainWindow):
                 folder=root,
                 note=note,
                 source_name=self._documents_label(documents, "Airbnb"),
-                source_tag="srcAirbnb",
+                source="Airbnb",
                 documents=documents,
             )
 
@@ -1532,7 +1532,7 @@ class MainWindow(QMainWindow):
                 target,
                 note=" · ".join(parts),
                 source_name=f"{booking_source.name} + {sabee_source.name}",
-                source_tag="srcBooking",
+                source="Booking",
             )
 
     def import_banamex(self) -> None:
@@ -1578,7 +1578,7 @@ class MainWindow(QMainWindow):
                 folder=root,
                 note=" · ".join(parts),
                 source_name=self._documents_label(documents, "Banamex"),
-                source_tag="srcBanamex",
+                source="Banamex",
                 documents=documents,
             )
 
@@ -1644,7 +1644,7 @@ class MainWindow(QMainWindow):
                 folder=root,
                 note=" · ".join(parts),
                 source_name=self._documents_label(documents, "Nubank"),
-                source_tag="srcNubank",
+                source="Nubank",
                 documents=documents,
                 credit_card_statement=True,
             )
@@ -1778,7 +1778,7 @@ class MainWindow(QMainWindow):
                 folder=root,
                 note=" · ".join(parts),
                 source_name=self._documents_label(documents, "Mercado Pago"),
-                source_tag="srcMercadoPago",
+                source="Mercado Pago",
                 documents=documents,
                 credit_card_statement=True,
             )
@@ -1788,7 +1788,7 @@ class MainWindow(QMainWindow):
         path: Path,
         note: str = "",
         source_name: str | None = None,
-        source_tag: str = "",
+        source: str = "",
         documents: list[Path] | None = None,
         credit_card_statement: bool = False,
     ) -> None:
@@ -1799,8 +1799,8 @@ class MainWindow(QMainWindow):
             options["source_paths"] = documents
         if credit_card_statement:
             options["credit_card_statement"] = True
-        if source_tag:
-            options["source_tag"] = source_tag
+        if source:
+            options["source"] = source
         try:
             dialog = CsvImportDialog(
                 self.store,
@@ -1840,7 +1840,7 @@ class MainWindow(QMainWindow):
                 invert_credit_card=getattr(
                     dialog, "invert_credit_card", lambda: False
                 )(),
-                source_tag=source_tag,
+                source=source,
             )
         except Exception as exc:  # pragma: no cover - surfaced to the user
             QMessageBox.warning(

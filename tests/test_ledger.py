@@ -12,8 +12,8 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from unittest import mock
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPixmap, QShortcut
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -32,7 +32,7 @@ from contapy.models import (
     TransactionRow,
 )
 from contapy.money import money
-from contapy.theme import C, font
+from contapy.theme import C
 from contapy.widgets.dialogs import BulkEditDialog, DateRangeDialog
 from contapy.widgets.ledger import (
     ACTION_HISTORY_LIMIT,
@@ -42,9 +42,9 @@ from contapy.widgets.ledger import (
     INCOME,
     NUMBER,
     PAYEE,
+    SOURCE,
     TAGS,
     LedgerActionHistoryDialog,
-    LedgerDelegate,
     LedgerModel,
     LedgerWindow,
     category_text_color,
@@ -53,7 +53,6 @@ from contapy.widgets.ledger import (
     exact_amount_ids,
     matching_subset_ids,
     one_to_one_match_ids,
-    tag_segments,
 )
 
 
@@ -121,69 +120,16 @@ class CategoryColorTests(unittest.TestCase):
 
 
 class DisplayTagsTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.app = QApplication.instance() or QApplication([])
-
-    def test_source_tag_stays_last_with_regular_tags(self) -> None:
+    def test_regular_tags_are_shown_verbatim(self) -> None:
         item = row(1, -10)
-        item.tags = "coffee srcCSV work"
-        self.assertEqual(display_tags(item), "coffee work srcCSV")
+        item.tags = "coffee work travel"
+        self.assertEqual(display_tags(item), "coffee work travel")
 
-    def test_transfer_label_comes_before_the_source_tag(self) -> None:
+    def test_transfer_label_is_added_after_regular_tags(self) -> None:
         item = row(1, -10)
-        item.tags = "coffee transfer srcCSV"
+        item.tags = "coffee transfer"
         item.transfer_label = "Checking->Savings"
-        self.assertEqual(
-            display_tags(item),
-            "coffee Checking->Savings srcCSV",
-        )
-
-    def test_source_tag_is_flagged_as_a_separate_segment(self) -> None:
-        self.assertEqual(
-            tag_segments("coffee srcCSV work"),
-            [
-                ("coffee", False),
-                (" srcCSV", True),
-                (" work", False),
-            ],
-        )
-
-    def test_source_tag_is_painted_in_the_source_colour(self) -> None:
-        pixmap = QPixmap(260, 30)
-        pixmap.fill(QColor("#000000"))
-        painter = QPainter(pixmap)
-        LedgerDelegate._tags_text(
-            painter,
-            QRectF(0, 0, 260, 30),
-            0,
-            "coffee srcCSV",
-            font(14, 400),
-            QColor("#ffffff"),
-            QColor("#ff0000"),
-        )
-        painter.end()
-
-        image = pixmap.toImage()
-        red = 0
-        white = 0
-        for y in range(image.height()):
-            for x in range(image.width()):
-                color = image.pixelColor(x, y)
-                if (
-                    color.red() > 120
-                    and color.green() < 80
-                    and color.blue() < 80
-                ):
-                    red += 1
-                if (
-                    color.red() > 180
-                    and color.green() > 180
-                    and color.blue() > 180
-                ):
-                    white += 1
-        self.assertGreater(red, 0)
-        self.assertGreater(white, 0)
+        self.assertEqual(display_tags(item), "coffee Checking->Savings")
 
 
 class LedgerHintTests(unittest.TestCase):
@@ -1549,6 +1495,39 @@ class LedgerHintTests(unittest.TestCase):
         self.assertFalse(self.window.act_match_one_to_one.isChecked())
         self.assertTrue(self.window.act_match_subset.isChecked())
         self.assertEqual(self.window._match_mode, "subset")
+
+    def test_source_column_is_searchable(self) -> None:
+        source_id = self.store.add_transaction(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=self.window.account_id,
+                payee="Airbnb guest",
+                category_id=None,
+                amount=120,
+                source="Airbnb",
+            )
+        )
+        self.window.reload()
+
+        model_row = next(
+            index
+            for index, item in enumerate(self.window.model.rows)
+            if item.id == source_id
+        )
+        self.assertEqual(
+            self.window.model.data(self.window.model.index(model_row, SOURCE)),
+            "Airbnb",
+        )
+
+        self.window.search_edit.setText("airbnb")
+        self.assertIn(
+            source_id, [row.id for row in self.window.model.rows]
+        )
+
+        self.window.search_edit.setText("src")
+        self.assertNotIn(
+            source_id, [row.id for row in self.window.model.rows]
+        )
 
     def test_amount_search_filters_signed_amounts_and_ranges(self) -> None:
         self.window.search_edit.setText("amount:-400")

@@ -18,7 +18,7 @@ from contapy.models import TransactionDraft
 from contapy.theme import apply_theme
 from contapy.widgets.accounts import AccountsPanel
 from contapy.widgets.dialogs import AccountDialog, TransactionDialog
-from contapy.widgets.ledger import EXPENSE, INCOME, LedgerWindow
+from contapy.widgets.ledger import BALANCE, EXPENSE, INCOME, LedgerWindow
 
 
 class CreditCardSignTests(unittest.TestCase):
@@ -111,7 +111,7 @@ class CreditCardSignTests(unittest.TestCase):
                 model.data(model.index(payment, INCOME)), "$ -40.00"
             )
             self.assertEqual(
-                model.data(model.index(payment, 9)), "$ 60.00"
+                model.data(model.index(payment, BALANCE)), "$ 60.00"
             )
             self.assertEqual(
                 ledger.inherit_btn.toolTip(),

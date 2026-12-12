@@ -762,6 +762,7 @@ class TransactionDialog(QDialog):
         self._flagged = False
         self._voided = False
         self._transfer_id = draft.transfer_id if draft else None
+        self._source = draft.source if draft else ""
         self._splits: list[SplitDraft] = list(draft.splits) if draft else []
         self._loading = draft is not None
         self.currency_code = store.get_setting("currency_code", "MXN") or "MXN"
@@ -938,8 +939,7 @@ class TransactionDialog(QDialog):
         self.tags_row = self._field_row(
             "Tags",
             self.tags_combo,
-            "Tags separated by spaces, e.g. work travel. Tags starting "
-            "with src are permanent import markers and stay last.",
+            "Tags separated by spaces, e.g. work travel.",
         )
         root.addWidget(self.tags_row)
 
@@ -1719,6 +1719,7 @@ class TransactionDialog(QDialog):
             else "",
             number=self.number_edit.text().strip(),
             tags=tags,
+            source=self._source,
             transfer_account_id=transfer_account_id,
             transfer_id=self._transfer_id if transfer_account_id is not None else None,
             scheduled=self._scheduled,
@@ -2021,8 +2022,7 @@ class BulkEditDialog(QDialog):
         self.tags_mode.addItem("Add to", "add")
         self.tags_mode.setFixedWidth(108)
         self.tags_mode.setToolTip(
-            "Set replaces the current tags; Add appends this text to them. "
-            "Tags starting with src are preserved at the end."
+            "Set replaces the current tags; Add appends this text to them."
         )
         self.tags_mode.currentIndexChanged.connect(self._update_mixed_labels)
         tags_layout.addWidget(self.tags_mode)

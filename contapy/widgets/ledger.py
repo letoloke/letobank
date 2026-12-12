@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
 from ..activity import transaction_detail
 from ..config import ledger_status_choice
 from ..dates import format_date
-from ..db import DataStore, is_source_tag, source_tags_last
+from ..db import DataStore
 from ..models import Account, Balance, SplitDraft, TransactionDraft, TransactionRow
 from ..money import money
 from ..portal import choose_file, save_file
@@ -73,14 +73,28 @@ from .import_dialog import CsvImportDialog
 from .rules import TemplateFromTransactionDialog, TemplatesDialog
 from .toast import Toast
 
-ROWS = 11
-FLAG, DATE, PAYEE, CATEGORY, TAGS, NUMBER, STATUS, EXPENSE, INCOME, BALANCE, MEMO = range(ROWS)
+ROWS = 12
+(
+    FLAG,
+    DATE,
+    PAYEE,
+    CATEGORY,
+    TAGS,
+    SOURCE,
+    NUMBER,
+    STATUS,
+    EXPENSE,
+    INCOME,
+    BALANCE,
+    MEMO,
+) = range(ROWS)
 HEADERS = (
     "Flag",
     "Date",
     "Payee",
     "Category",
     "Tags",
+    "Source",
     "Number",
     "Status",
     "Expense",
@@ -94,6 +108,7 @@ COLUMN_KEYS = (
     "payee",
     "category",
     "tags",
+    "source",
     "number",
     "status",
     "expense",
@@ -102,6 +117,7 @@ COLUMN_KEYS = (
     "memo",
 )
 COLUMNS_SETTING = "ledger_columns"
+SOURCE_COLUMN_INTRO = "ledger_source_column_intro"
 COMBINED_SETTING = "ledger_combined_amount"
 FILTER_DAY = 24
 CUSTOM_RANGE = "Custom range…"
@@ -127,22 +143,14 @@ def display_tags(row: TransactionRow) -> str:
     """Stored tags plus a derived ``source->target`` label for transfers."""
     tags = row.tags.strip()
     if not row.transfer_label:
-        return source_tags_last(tags)
+        return tags
     kept = [
         part
         for part in tags.split()
         if part.strip(",;").casefold() != "transfer"
     ]
     kept.append(row.transfer_label)
-    return source_tags_last(" ".join(kept))
-
-
-def tag_segments(tags: str) -> list[tuple[str, bool]]:
-    """Split tags into drawable pieces, flagging permanent source markers."""
-    return [
-        (part if index == 0 else f" {part}", is_source_tag(part))
-        for index, part in enumerate((tags or "").split())
-    ]
+    return " ".join(kept)
 
 
 def category_text_color(
@@ -496,6 +504,8 @@ class LedgerModel(QAbstractTableModel):
                     return row.category_name
                 if col == TAGS:
                     return display_tags(row)
+                if col == SOURCE:
+                    return row.source
                 if col == NUMBER:
                     return row.number
                 if col == EXPENSE:
@@ -527,6 +537,8 @@ class LedgerModel(QAbstractTableModel):
                 return row.category_name
             if col == TAGS:
                 return display_tags(row)
+            if col == SOURCE:
+                return row.source
             if col == NUMBER:
                 return row.number
             if col == EXPENSE:
@@ -674,14 +686,22 @@ class LedgerDelegate(QStyledItemDelegate):
                     child_text,
                 )
             elif col == TAGS:
-                self._tags_text(
+                self._text(
                     painter,
                     rect,
                     pad,
                     display_tags(row),
                     self._small_font,
                     child_muted,
-                    QColor(C.MUTED_DARK),
+                )
+            elif col == SOURCE:
+                self._text(
+                    painter,
+                    rect,
+                    pad,
+                    row.source,
+                    self._small_font,
+                    child_muted,
                 )
             elif col == EXPENSE and (
                 row.amount < 0 or (combined and row.amount > 0)
@@ -789,6 +809,8 @@ class LedgerDelegate(QStyledItemDelegate):
             self._text(
                 painter, rect, pad, display_tags(row), self._small_font, muted
             )
+        elif col == SOURCE:
+            self._text(painter, rect, pad, row.source, self._small_font, muted)
         elif col == NUMBER:
             self._text(painter, rect, pad, row.number, self._small_font, muted)
         elif col == STATUS:
@@ -888,53 +910,6 @@ class LedgerDelegate(QStyledItemDelegate):
             text, Qt.TextElideMode.ElideRight, int(chip.width() - 12)
         )
         painter.drawText(chip, Qt.AlignmentFlag.AlignCenter, label)
-
-    @staticmethod
-    def _tags_text(
-        painter: QPainter,
-        rect,
-        pad: int,
-        tags: str,
-        text_font,
-        color: QColor,
-        source_color: QColor,
-    ) -> None:
-        """Draw tags with permanent ``src…`` markers in a dimmer colour."""
-        segments = tag_segments(tags)
-        if not segments:
-            return
-        inner = QRectF(
-            rect.left() + pad,
-            rect.top(),
-            rect.width() - pad * 2,
-            rect.height(),
-        )
-        metrics = QFontMetrics(text_font)
-        painter.save()
-        painter.setFont(text_font)
-        painter.setClipRect(inner)
-        x = inner.left()
-        for piece, is_source in segments:
-            width = metrics.horizontalAdvance(piece)
-            if x + width > inner.right():
-                ellipsis = "…"
-                if x + metrics.horizontalAdvance(ellipsis) <= inner.right():
-                    painter.setPen(color)
-                    painter.drawText(
-                        QRectF(x, inner.top(), inner.width(), inner.height()),
-                        Qt.AlignmentFlag.AlignLeft
-                        | Qt.AlignmentFlag.AlignVCenter,
-                        ellipsis,
-                    )
-                break
-            painter.setPen(source_color if is_source else color)
-            painter.drawText(
-                QRectF(x, inner.top(), width + 1, inner.height()),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                piece,
-            )
-            x += width
-        painter.restore()
 
     @staticmethod
     def _text(
@@ -1413,6 +1388,8 @@ class LedgerWindow(QMainWindow):
             for index, key in enumerate(COLUMN_KEYS)
             if key in names
         }
+        if self.store.get_setting(SOURCE_COLUMN_INTRO, "") != "1":
+            visible.add(SOURCE)
         return visible or {PAYEE}
 
     def _apply_column_visibility(self) -> None:
@@ -1501,6 +1478,7 @@ class LedgerWindow(QMainWindow):
         self._save_visible_columns()
 
     def _save_visible_columns(self) -> None:
+        self.store.set_setting(SOURCE_COLUMN_INTRO, "1")
         names = [
             key
             for index, key in enumerate(COLUMN_KEYS)
@@ -1639,7 +1617,9 @@ class LedgerWindow(QMainWindow):
         header.setSectionResizeMode(CATEGORY, QHeaderView.ResizeMode.Interactive)
         header.resizeSection(CATEGORY, 170)
         header.setSectionResizeMode(TAGS, QHeaderView.ResizeMode.Interactive)
-        header.resizeSection(TAGS, 190)
+        header.resizeSection(TAGS, 180)
+        header.setSectionResizeMode(SOURCE, QHeaderView.ResizeMode.Interactive)
+        header.resizeSection(SOURCE, 130)
         header.setSectionResizeMode(NUMBER, QHeaderView.ResizeMode.Interactive)
         header.resizeSection(NUMBER, 110)
         header.setSectionResizeMode(STATUS, QHeaderView.ResizeMode.Fixed)
@@ -1982,6 +1962,8 @@ class LedgerWindow(QMainWindow):
             primary = row.category_name.casefold()
         elif column == TAGS:
             primary = row.tags.casefold()
+        elif column == SOURCE:
+            primary = row.source.casefold()
         elif column == NUMBER:
             primary = row.number.casefold()
         elif column == STATUS:
@@ -2028,6 +2010,7 @@ class LedgerWindow(QMainWindow):
                         row.payment,
                         row.number,
                         row.tags,
+                        row.source,
                         row.transfer_label,
                     )
                 )
@@ -2484,6 +2467,7 @@ class LedgerWindow(QMainWindow):
             payment=source.payment,
             number=source.number,
             tags=source.tags,
+            source=source.source,
             splits=list(source.splits),
         )
         dialog = self._dialog_for(draft, "Inherit Transaction")
@@ -2559,6 +2543,7 @@ class LedgerWindow(QMainWindow):
             payment=edit_source.payment,
             number=edit_source.number,
             tags=edit_source.tags,
+            source=edit_source.source,
             transfer_account_id=transfer_account_id,
             transfer_id=transfer_id,
             splits=list(source.splits) if not transfer_id else [],
@@ -3161,6 +3146,7 @@ class LedgerWindow(QMainWindow):
             payment=row.payment,
             number=row.number,
             tags=row.tags,
+            source=row.source,
             splits=[
                 SplitDraft(
                     id=0,
@@ -3264,7 +3250,7 @@ class LedgerWindow(QMainWindow):
                 path,
                 self.account_id,
                 self,
-                source_tag="srcCSV",
+                source="CSV",
             )
         except Exception as exc:
             QMessageBox.warning(self, "Import failed", str(exc))
@@ -3290,7 +3276,7 @@ class LedgerWindow(QMainWindow):
                 mapping=dialog.current_mapping(),
                 skip_rows=dialog.skip_row_indexes(),
                 apply_rules=dialog.apply_rules(),
-                source_tag="srcCSV",
+                source="CSV",
             )
         except Exception as exc:
             QMessageBox.warning(

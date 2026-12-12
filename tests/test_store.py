@@ -368,7 +368,7 @@ class StoreTests(unittest.TestCase):
         try:
             columns = {r[1] for r in migrated.conn.execute("PRAGMA table_info(transactions)")}
             self.assertTrue(
-                {"reconciled", "remind", "flagged", "voided", "payment", "number", "tags", "transfer_id"}
+                {"reconciled", "remind", "flagged", "voided", "payment", "number", "tags", "source", "transfer_id"}
                 <= columns
             )
             balance = migrated.balances()[1]

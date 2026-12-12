@@ -78,6 +78,7 @@ FIELD_ALIASES: dict[str, set[str]] = {
     },
     "category": {"categoria", "category"},
     "tags": {"etiquetas", "tags", "tag"},
+    "source": {"source", "origen", "origin", "import source"},
     "account": {"cuenta", "account", "cuenta origen", "account name"},
     "cleared": {"cleared", "conciliado", "compensado", "cleared status"},
     "reconciled": {"reconciled", "reconciliado"},

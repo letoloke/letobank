@@ -60,6 +60,7 @@ class CsvImportDialog(QDialog):
         ("number", "Number", False),
         ("category", "Category", False),
         ("tags", "Tags", False),
+        ("source", "Source", False),
         ("account", "Account", False),
         ("status", "Status", False),
         ("cleared", "Cleared", False),
@@ -80,7 +81,7 @@ class CsvImportDialog(QDialog):
         display_name: str | None = None,
         source_paths: list[str | Path] | None = None,
         credit_card_statement: bool = False,
-        source_tag: str = "",
+        source: str = "",
     ):
         super().__init__(parent)
         self.store = store
@@ -88,7 +89,7 @@ class CsvImportDialog(QDialog):
         self.path = Path(path)
         self.display_name = display_name or self.path.name
         self.credit_card_statement = bool(credit_card_statement)
-        self.source_tag = source_tag.strip()
+        self.source = source.strip()
         self.source_paths = (
             [Path(source) for source in source_paths]
             if source_paths
@@ -127,10 +128,8 @@ class CsvImportDialog(QDialog):
         file_label.setWordWrap(True)
         file_label.setToolTip("\n".join(str(path) for path in self.source_paths))
         root.addWidget(file_label)
-        if self.source_tag:
-            source_label = QLabel(
-                f"Every imported row will be tagged {self.source_tag}."
-            )
+        if self.source:
+            source_label = QLabel(f"Source: {self.source}")
             source_label.setFont(font(11, 400))
             source_label.setStyleSheet(f"color:{C.MUTED};")
             source_label.setWordWrap(True)
