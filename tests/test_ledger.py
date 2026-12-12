@@ -12,8 +12,8 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from unittest import mock
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QShortcut
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPixmap, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -32,7 +32,7 @@ from contapy.models import (
     TransactionRow,
 )
 from contapy.money import money
-from contapy.theme import C
+from contapy.theme import C, font
 from contapy.widgets.dialogs import BulkEditDialog, DateRangeDialog
 from contapy.widgets.ledger import (
     ACTION_HISTORY_LIMIT,
@@ -44,6 +44,7 @@ from contapy.widgets.ledger import (
     PAYEE,
     TAGS,
     LedgerActionHistoryDialog,
+    LedgerDelegate,
     LedgerModel,
     LedgerWindow,
     category_text_color,
@@ -52,6 +53,7 @@ from contapy.widgets.ledger import (
     exact_amount_ids,
     matching_subset_ids,
     one_to_one_match_ids,
+    tag_segments,
 )
 
 
@@ -119,6 +121,10 @@ class CategoryColorTests(unittest.TestCase):
 
 
 class DisplayTagsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
     def test_source_tag_stays_last_with_regular_tags(self) -> None:
         item = row(1, -10)
         item.tags = "coffee srcCSV work"
@@ -132,6 +138,52 @@ class DisplayTagsTests(unittest.TestCase):
             display_tags(item),
             "coffee Checking->Savings srcCSV",
         )
+
+    def test_source_tag_is_flagged_as_a_separate_segment(self) -> None:
+        self.assertEqual(
+            tag_segments("coffee srcCSV work"),
+            [
+                ("coffee", False),
+                (" srcCSV", True),
+                (" work", False),
+            ],
+        )
+
+    def test_source_tag_is_painted_in_the_source_colour(self) -> None:
+        pixmap = QPixmap(260, 30)
+        pixmap.fill(QColor("#000000"))
+        painter = QPainter(pixmap)
+        LedgerDelegate._tags_text(
+            painter,
+            QRectF(0, 0, 260, 30),
+            0,
+            "coffee srcCSV",
+            font(14, 400),
+            QColor("#ffffff"),
+            QColor("#ff0000"),
+        )
+        painter.end()
+
+        image = pixmap.toImage()
+        red = 0
+        white = 0
+        for y in range(image.height()):
+            for x in range(image.width()):
+                color = image.pixelColor(x, y)
+                if (
+                    color.red() > 120
+                    and color.green() < 80
+                    and color.blue() < 80
+                ):
+                    red += 1
+                if (
+                    color.red() > 180
+                    and color.green() > 180
+                    and color.blue() > 180
+                ):
+                    white += 1
+        self.assertGreater(red, 0)
+        self.assertGreater(white, 0)
 
 
 class LedgerHintTests(unittest.TestCase):

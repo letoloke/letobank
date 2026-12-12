@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
 from ..activity import transaction_detail
 from ..config import ledger_status_choice
 from ..dates import format_date
-from ..db import DataStore, source_tags_last
+from ..db import DataStore, is_source_tag, source_tags_last
 from ..models import Account, Balance, SplitDraft, TransactionDraft, TransactionRow
 from ..money import money
 from ..portal import choose_file, save_file
@@ -135,6 +135,14 @@ def display_tags(row: TransactionRow) -> str:
     ]
     kept.append(row.transfer_label)
     return source_tags_last(" ".join(kept))
+
+
+def tag_segments(tags: str) -> list[tuple[str, bool]]:
+    """Split tags into drawable pieces, flagging permanent source markers."""
+    return [
+        (part if index == 0 else f" {part}", is_source_tag(part))
+        for index, part in enumerate((tags or "").split())
+    ]
 
 
 def category_text_color(
@@ -666,13 +674,14 @@ class LedgerDelegate(QStyledItemDelegate):
                     child_text,
                 )
             elif col == TAGS:
-                self._text(
+                self._tags_text(
                     painter,
                     rect,
                     pad,
                     display_tags(row),
                     self._small_font,
                     child_muted,
+                    QColor(C.MUTED_DARK),
                 )
             elif col == EXPENSE and (
                 row.amount < 0 or (combined and row.amount > 0)
@@ -879,6 +888,53 @@ class LedgerDelegate(QStyledItemDelegate):
             text, Qt.TextElideMode.ElideRight, int(chip.width() - 12)
         )
         painter.drawText(chip, Qt.AlignmentFlag.AlignCenter, label)
+
+    @staticmethod
+    def _tags_text(
+        painter: QPainter,
+        rect,
+        pad: int,
+        tags: str,
+        text_font,
+        color: QColor,
+        source_color: QColor,
+    ) -> None:
+        """Draw tags with permanent ``src…`` markers in a dimmer colour."""
+        segments = tag_segments(tags)
+        if not segments:
+            return
+        inner = QRectF(
+            rect.left() + pad,
+            rect.top(),
+            rect.width() - pad * 2,
+            rect.height(),
+        )
+        metrics = QFontMetrics(text_font)
+        painter.save()
+        painter.setFont(text_font)
+        painter.setClipRect(inner)
+        x = inner.left()
+        for piece, is_source in segments:
+            width = metrics.horizontalAdvance(piece)
+            if x + width > inner.right():
+                ellipsis = "…"
+                if x + metrics.horizontalAdvance(ellipsis) <= inner.right():
+                    painter.setPen(color)
+                    painter.drawText(
+                        QRectF(x, inner.top(), inner.width(), inner.height()),
+                        Qt.AlignmentFlag.AlignLeft
+                        | Qt.AlignmentFlag.AlignVCenter,
+                        ellipsis,
+                    )
+                break
+            painter.setPen(source_color if is_source else color)
+            painter.drawText(
+                QRectF(x, inner.top(), width + 1, inner.height()),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                piece,
+            )
+            x += width
+        painter.restore()
 
     @staticmethod
     def _text(
