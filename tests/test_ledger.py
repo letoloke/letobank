@@ -1416,6 +1416,22 @@ class LedgerHintTests(unittest.TestCase):
         self.window.table.clearSelection()
         self.assertNotIn("Alt+V", self.window.keyboard_hint.text())
 
+    def test_matching_highlight_is_off_by_default(self) -> None:
+        self.assertFalse(self.window.act_highlight_matches.isChecked())
+        by_amount = {row.amount: row.id for row in self.window.model.rows}
+        self.window._select_ids([by_amount[-1_000.0]])
+        self.window._refresh_matching_highlight()
+        self.assertEqual(self.window._matching_ids, set())
+        self.assertNotIn("matching transaction", self.window.keyboard_hint.text())
+
+        self.window.act_highlight_matches.setChecked(True)
+        self.window._toggle_highlight_matches()
+        self.window._refresh_matching_highlight()
+        self.assertEqual(
+            self.window._matching_ids,
+            {by_amount[-400.0], by_amount[-600.0]},
+        )
+
     def test_selecting_one_row_highlights_matching_subsets_read_only(
         self,
     ) -> None:
@@ -1427,6 +1443,8 @@ class LedgerHintTests(unittest.TestCase):
         }
 
         self.window.status_combo.setCurrentIndex(0)
+        self.window.act_highlight_matches.setChecked(True)
+        self.window._toggle_highlight_matches()
         self.window._select_ids([target_id])
         self.window._refresh_matching_highlight()
 
@@ -1461,6 +1479,8 @@ class LedgerHintTests(unittest.TestCase):
         self.window.reload()
         self.window.status_combo.setCurrentIndex(0)
 
+        self.window.act_highlight_matches.setChecked(True)
+        self.window._toggle_highlight_matches()
         self.window.act_match_one_to_one.setChecked(True)
         self.window._match_mode_changed()
 

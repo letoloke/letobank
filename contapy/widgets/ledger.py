@@ -1344,7 +1344,7 @@ class LedgerWindow(QMainWindow):
             "Alt+H",
         )
         self.act_highlight_matches.setCheckable(True)
-        self.act_highlight_matches.setChecked(True)
+        self.act_highlight_matches.setChecked(False)
         tools_menu.addAction(self.act_highlight_matches)
 
         self.match_mode_group = QActionGroup(self)
