@@ -1416,21 +1416,44 @@ class LedgerHintTests(unittest.TestCase):
         self.window.table.clearSelection()
         self.assertNotIn("Alt+V", self.window.keyboard_hint.text())
 
-    def test_matching_highlight_is_off_by_default(self) -> None:
-        self.assertFalse(self.window.act_highlight_matches.isChecked())
+    def test_matching_highlight_is_on_by_default_in_exact_mode(self) -> None:
+        self.assertTrue(self.window.act_highlight_matches.isChecked())
+        self.assertTrue(self.window.act_match_one_to_one.isChecked())
+        self.assertFalse(self.window.act_match_subset.isChecked())
+        self.assertEqual(self.window._match_mode, "one_to_one")
+
         by_amount = {row.amount: row.id for row in self.window.model.rows}
         self.window._select_ids([by_amount[-1_000.0]])
         self.window._refresh_matching_highlight()
         self.assertEqual(self.window._matching_ids, set())
-        self.assertNotIn("matching transaction", self.window.keyboard_hint.text())
+        self.assertIn("No exact-amount match", self.window.keyboard_hint.text())
 
-        self.window.act_highlight_matches.setChecked(True)
-        self.window._toggle_highlight_matches()
+        self.window.act_match_subset.trigger()
         self.window._refresh_matching_highlight()
         self.assertEqual(
             self.window._matching_ids,
             {by_amount[-400.0], by_amount[-600.0]},
         )
+
+    def test_match_mode_is_remembered_between_ledger_windows(self) -> None:
+        self.window.act_match_subset.trigger()
+        self.assertEqual(
+            self.store.get_setting("ledger_match_mode", ""), "subset"
+        )
+
+        reopened = LedgerWindow(self.store, self.window.account_id)
+        self.addCleanup(reopened.close)
+        self.assertTrue(reopened.act_highlight_matches.isChecked())
+        self.assertTrue(reopened.act_match_subset.isChecked())
+        self.assertFalse(reopened.act_match_one_to_one.isChecked())
+        self.assertEqual(reopened._match_mode, "subset")
+
+        reopened.act_match_one_to_one.trigger()
+        reopened.close()
+        third = LedgerWindow(self.store, self.window.account_id)
+        self.addCleanup(third.close)
+        self.assertTrue(third.act_match_one_to_one.isChecked())
+        self.assertEqual(third._match_mode, "one_to_one")
 
     def test_selecting_one_row_highlights_matching_subsets_read_only(
         self,
@@ -1445,6 +1468,7 @@ class LedgerHintTests(unittest.TestCase):
         self.window.status_combo.setCurrentIndex(0)
         self.window.act_highlight_matches.setChecked(True)
         self.window._toggle_highlight_matches()
+        self.window.act_match_subset.trigger()
         self.window._select_ids([target_id])
         self.window._refresh_matching_highlight()
 

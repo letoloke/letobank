@@ -118,6 +118,7 @@ COLUMN_KEYS = (
 )
 COLUMNS_SETTING = "ledger_columns"
 SOURCE_COLUMN_INTRO = "ledger_source_column_intro"
+MATCH_MODE_SETTING = "ledger_match_mode"
 COMBINED_SETTING = "ledger_combined_amount"
 FILTER_DAY = 24
 CUSTOM_RANGE = "Custom range…"
@@ -1146,7 +1147,11 @@ class LedgerWindow(QMainWindow):
         self._highlight_live_ids: set[int] = set()
         self._highlight_voided_ids: set[int] = set()
         self._matching_ids: set[int] = set()
-        self._match_mode = "subset"
+        self._match_mode = self.store.get_setting(
+            MATCH_MODE_SETTING, "one_to_one"
+        )
+        if self._match_mode not in ("one_to_one", "subset"):
+            self._match_mode = "one_to_one"
         self._suspend_highlight = False
         self._match_timer = QTimer(self)
         self._match_timer.setSingleShot(True)
@@ -1344,7 +1349,7 @@ class LedgerWindow(QMainWindow):
             "Alt+H",
         )
         self.act_highlight_matches.setCheckable(True)
-        self.act_highlight_matches.setChecked(False)
+        self.act_highlight_matches.setChecked(True)
         tools_menu.addAction(self.act_highlight_matches)
 
         self.match_mode_group = QActionGroup(self)
@@ -1353,7 +1358,10 @@ class LedgerWindow(QMainWindow):
         self.act_match_one_to_one.setCheckable(True)
         self.act_match_subset = QAction("Subset sum (current)", self)
         self.act_match_subset.setCheckable(True)
-        self.act_match_subset.setChecked(True)
+        self.act_match_one_to_one.setChecked(
+            self._match_mode == "one_to_one"
+        )
+        self.act_match_subset.setChecked(self._match_mode == "subset")
         for action in (self.act_match_one_to_one, self.act_match_subset):
             action.triggered.connect(self._match_mode_changed)
             self.match_mode_group.addAction(action)
@@ -2174,11 +2182,14 @@ class LedgerWindow(QMainWindow):
         self._refresh_highlight()
 
     def _match_mode_changed(self, _checked: bool = False) -> None:
-        self._match_mode = (
+        mode = (
             "one_to_one"
             if self.act_match_one_to_one.isChecked()
             else "subset"
         )
+        if mode != self._match_mode:
+            self._match_mode = mode
+            self.store.set_setting(MATCH_MODE_SETTING, mode)
         self._refresh_highlight()
 
     def _refresh_matching_highlight(self) -> None:
