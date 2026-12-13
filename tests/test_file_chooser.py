@@ -10,9 +10,11 @@ from unittest import mock
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
+from PySide6.QtGui import QShortcut
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from contapy.config import (
+    chooser_bookmarks,
     chooser_sort,
     last_chooser_location,
     remember_chooser_location,
@@ -296,6 +298,32 @@ class FileChooserTests(unittest.TestCase):
             self.assertEqual(
                 last_chooser_location("import.airbnb"), airbnb
             )
+
+    def test_ctrl_b_bookmarks_and_unbookmarks_the_current_folder(self) -> None:
+        config_home = self.folder / "config-home-bookmarks"
+        config_home.mkdir()
+        with mock.patch.dict(
+            os.environ, {"XDG_CONFIG_HOME": str(config_home)}
+        ):
+            dialog = self.dialog(filters="All files (*)")
+            shortcuts = {
+                shortcut.key().toString(): shortcut
+                for shortcut in dialog.findChildren(QShortcut)
+            }
+            self.assertIn("Ctrl+B", shortcuts)
+            self.assertFalse(dialog.sidebar.has_path(self.folder))
+
+            shortcuts["Ctrl+B"].activated.emit()
+            self.assertEqual(
+                chooser_bookmarks(), [self.folder.resolve()]
+            )
+            self.assertTrue(dialog.sidebar.has_path(self.folder))
+            self.assertIn("Bookmark added", dialog.status_label.text())
+
+            shortcuts["Ctrl+B"].activated.emit()
+            self.assertEqual(chooser_bookmarks(), [])
+            self.assertFalse(dialog.sidebar.has_path(self.folder))
+            self.assertIn("Removed bookmark", dialog.status_label.text())
 
     def test_chooser_remembers_sort_per_key(self) -> None:
         config_home = self.folder / "config-home-sort"

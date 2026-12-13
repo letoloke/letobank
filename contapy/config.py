@@ -226,6 +226,78 @@ def chooser_locations(
     }
 
 
+def chooser_bookmarks(
+    environ: dict[str, str] | None = None,
+) -> list[Path]:
+    """Folders pinned to the file chooser sidebar, ignoring missing ones."""
+    value = _read(environ).get("chooser_bookmarks")
+    if not isinstance(value, list):
+        return []
+    bookmarks: list[Path] = []
+    seen: set[str] = set()
+    for raw in value:
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        path = Path(raw).expanduser()
+        try:
+            if not path.is_dir():
+                continue
+            key = str(path.resolve())
+        except OSError:
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        bookmarks.append(path)
+    return bookmarks
+
+
+def add_chooser_bookmark(
+    path: str | Path,
+    environ: dict[str, str] | None = None,
+) -> bool:
+    """Add a folder to the file chooser sidebar. False if it is already there."""
+    target = Path(path).expanduser()
+    try:
+        target = target.resolve()
+        if not target.is_dir():
+            return False
+    except OSError:
+        return False
+    bookmarks = chooser_bookmarks(environ)
+    if any(str(bookmark.resolve()) == str(target) for bookmark in bookmarks):
+        return False
+    bookmarks.append(target)
+    data = _read(environ)
+    data["chooser_bookmarks"] = [str(bookmark) for bookmark in bookmarks]
+    _write(data, environ)
+    return True
+
+
+def remove_chooser_bookmark(
+    path: str | Path,
+    environ: dict[str, str] | None = None,
+) -> bool:
+    """Remove a folder from the file chooser sidebar."""
+    target = Path(path).expanduser()
+    try:
+        target = target.resolve()
+    except OSError:
+        target = Path(path).expanduser()
+    bookmarks = chooser_bookmarks(environ)
+    kept = [
+        bookmark
+        for bookmark in bookmarks
+        if str(bookmark.resolve()) != str(target)
+    ]
+    if len(kept) == len(bookmarks):
+        return False
+    data = _read(environ)
+    data["chooser_bookmarks"] = [str(bookmark) for bookmark in kept]
+    _write(data, environ)
+    return True
+
+
 def config_backup_dir(
     environ: dict[str, str] | None = None,
 ) -> Path | None:

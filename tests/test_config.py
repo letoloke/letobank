@@ -20,9 +20,11 @@ from contapy.config import (
     SCHEDULED_COLUMN_KEYS,
     STRIP_TABS,
     account_columns_choice,
+    add_chooser_bookmark,
     apply_theme_snapshot,
     category_color_overrides,
     chart_style_choice,
+    chooser_bookmarks,
     chooser_locations,
     chooser_sort,
     config_backup_dir,
@@ -34,6 +36,7 @@ from contapy.config import (
     last_chooser_location,
     remember_chooser_location,
     remember_chooser_sort,
+    remove_chooser_bookmark,
     font_family_choice,
     font_weight_choice,
     font_weights_choice,
@@ -393,6 +396,33 @@ class ConfigTests(unittest.TestCase):
         keep.mkdir()
         remember_chooser_location("", keep, self.env)
         self.assertEqual(chooser_locations(self.env), {})
+
+    def test_chooser_bookmarks_round_trip_and_prune(self) -> None:
+        first = self.root / "bookmarks" / "first"
+        second = self.root / "bookmarks" / "second"
+        first.mkdir(parents=True)
+        second.mkdir(parents=True)
+
+        self.assertEqual(chooser_bookmarks(self.env), [])
+        self.assertTrue(add_chooser_bookmark(first, self.env))
+        self.assertTrue(add_chooser_bookmark(second, self.env))
+        self.assertFalse(add_chooser_bookmark(first, self.env))
+        self.assertEqual(
+            chooser_bookmarks(self.env),
+            [first.resolve(), second.resolve()],
+        )
+
+        self.assertTrue(remove_chooser_bookmark(first, self.env))
+        self.assertFalse(remove_chooser_bookmark(first, self.env))
+        self.assertEqual(chooser_bookmarks(self.env), [second.resolve()])
+
+        second.rmdir()
+        self.assertEqual(chooser_bookmarks(self.env), [])
+
+    def test_chooser_bookmark_rejects_a_file(self) -> None:
+        path = self.root / "not-a-folder.txt"
+        path.write_text("x", encoding="utf-8")
+        self.assertFalse(add_chooser_bookmark(path, self.env))
 
     def test_config_backup_dir_round_trip_and_clear(self) -> None:
         folder = self.root / "backups"

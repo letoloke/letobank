@@ -65,10 +65,13 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import (
+    add_chooser_bookmark,
+    chooser_bookmarks,
     chooser_sort,
     last_chooser_location,
     remember_chooser_location,
     remember_chooser_sort,
+    remove_chooser_bookmark,
 )
 from ..omarchy import mix
 from ..search_text import fold_search
@@ -932,8 +935,30 @@ class SidebarList(QListWidget):
         item = QListWidgetItem(label)
         item.setData(PATH_ROLE, str(path))
         item.setData(ICON_ROLE, icon)
+        item.setToolTip(str(path))
         item.setSizeHint(QSize(0, 28))
         self.addItem(item)
+
+    def has_path(self, path: Path) -> bool:
+        """Whether the sidebar already contains this folder."""
+        try:
+            target = str(path.resolve())
+        except OSError:
+            target = str(path)
+        for row in range(self.count()):
+            item = self.item(row)
+            if item is None or item.data(HEADER_ROLE):
+                continue
+            raw = item.data(PATH_ROLE)
+            if not raw:
+                continue
+            try:
+                item_path = str(Path(raw).resolve())
+            except OSError:
+                item_path = str(raw)
+            if item_path == target:
+                return True
+        return False
 
     def _current_changed(
         self, current: QListWidgetItem | None, previous: QListWidgetItem | None
@@ -1654,13 +1679,15 @@ class FileChooserDialog(QDialog):
             hint_text = (
                 "↑↓/jk move   ⏎/→ open folder   ←/h parent   "
                 "/ search   Ctrl+L path   Ctrl+H hidden   "
-                "Ctrl+Shift+N new folder   F5 refresh   esc cancel"
+                "Ctrl+B bookmark   Ctrl+Shift+N new folder   "
+                "F5 refresh   esc cancel"
             )
         else:
             hint_text = (
                 "↑↓/jk move   ⏎/→ open   ←/h parent   space select   "
                 "Ctrl+A all   / search   Ctrl+L path   Ctrl+H hidden   "
-                "Ctrl+Shift+N new folder   F5 refresh   esc cancel"
+                "Ctrl+B bookmark   Ctrl+Shift+N new folder   "
+                "F5 refresh   esc cancel"
             )
         hints = QLabel(hint_text, self)
         hints.setFont(_mono_font(9, 400))
@@ -1712,6 +1739,11 @@ class FileChooserDialog(QDialog):
         QShortcut(QKeySequence("Ctrl+F"), self, activated=self._focus_search)
         QShortcut(QKeySequence("Ctrl+H"), self, activated=self._toggle_hidden)
         QShortcut(
+            QKeySequence("Ctrl+B"),
+            self,
+            activated=self._toggle_bookmark,
+        )
+        QShortcut(
             QKeySequence("Ctrl+Shift+N"),
             self,
             activated=self._create_folder,
@@ -1754,6 +1786,7 @@ class FileChooserDialog(QDialog):
         return True
 
     def _populate_sidebar(self) -> None:
+        self.sidebar.clear()
         self.sidebar.add_header("Quick Access")
         home = Path.home()
         shortcuts = [
@@ -1769,6 +1802,11 @@ class FileChooserDialog(QDialog):
         for label, path, icon in shortcuts:
             if path.is_dir():
                 self.sidebar.add_path(label, path, icon)
+        bookmarks = chooser_bookmarks()
+        if bookmarks:
+            self.sidebar.add_header("Bookmarks")
+            for path in bookmarks:
+                self.sidebar.add_path(path.name or str(path), path, "star")
         self.sidebar.add_header("Disks")
         seen: set[str] = set()
         for storage in QStorageInfo.mountedVolumes():
@@ -2081,6 +2119,24 @@ class FileChooserDialog(QDialog):
         self._show_hidden = not self._show_hidden
         self.path_bar.hidden_button.setText("●" if self._show_hidden else "◌")
         self._rebuild_visible()
+
+    def _toggle_bookmark(self) -> None:
+        """Pin or unpin the current folder in the sidebar."""
+        path = self.current_dir
+        if remove_chooser_bookmark(path):
+            self._populate_sidebar()
+            self.sidebar.select_path(path)
+            self._set_status(f"Removed bookmark: {path}", C.MUTED)
+            return
+        if self.sidebar.has_path(path):
+            self._set_status(f"Already in sidebar: {path}", C.MUTED)
+            return
+        if add_chooser_bookmark(path):
+            self._populate_sidebar()
+            self.sidebar.select_path(path)
+            self._set_status(f"Bookmark added: {path}", C.GREEN)
+            return
+        self._set_status(f"Could not bookmark: {path}", C.RED_BAR)
 
     def _sort_changed(self) -> None:
         self._sort_key = self.sort_combo.currentData() or "name"
