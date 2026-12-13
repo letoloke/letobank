@@ -13,7 +13,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from unittest import mock
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QShortcut
+from PySide6.QtGui import QAction, QColor, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QMessageBox,
+    QTreeWidget,
 )
 
 from contapy.db import DataStore
@@ -47,12 +48,15 @@ from contapy.widgets.ledger import (
     LedgerActionHistoryDialog,
     LedgerModel,
     LedgerWindow,
+    ProbableDuplicatesDialog,
     category_text_color,
     date_bounds,
     display_tags,
     exact_amount_ids,
     matching_subset_ids,
+    memo_probably_matches,
     one_to_one_match_ids,
+    probable_duplicate_groups,
 )
 
 
@@ -130,6 +134,125 @@ class DisplayTagsTests(unittest.TestCase):
         item.tags = "coffee transfer"
         item.transfer_label = "Checking->Savings"
         self.assertEqual(display_tags(item), "coffee Checking->Savings")
+
+
+class ProbableDuplicateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    @staticmethod
+    def dated(
+        row_id: int,
+        amount: float,
+        memo: str,
+        day: str,
+        transfer_id: str | None = None,
+    ) -> TransactionRow:
+        item = row(row_id, amount)
+        item.date = day
+        item.memo = memo
+        item.transfer_id = transfer_id
+        return item
+
+    def test_bank_descriptions_with_a_missing_suffix_match(self) -> None:
+        rows = [
+            self.dated(1, -230.79, "AKI ISLA MUJERES", "2026-12-01"),
+            self.dated(
+                2,
+                230.79,
+                "AKI ISLA MUJERES SSF83091273800",
+                "2026-12-04",
+            ),
+        ]
+        groups = probable_duplicate_groups(rows)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual({item.id for item in groups[0]}, {1, 2})
+
+    def test_outside_seven_days_does_not_match(self) -> None:
+        rows = [
+            self.dated(1, -230.79, "AKI ISLA MUJERES", "2026-12-01"),
+            self.dated(2, 230.79, "AKI ISLA MUJERES", "2026-12-09"),
+        ]
+        self.assertEqual(probable_duplicate_groups(rows), [])
+
+    def test_different_amount_or_memo_does_not_match(self) -> None:
+        rows = [
+            self.dated(1, -230.79, "AKI ISLA MUJERES", "2026-12-01"),
+            self.dated(2, 230.80, "AKI ISLA MUJERES", "2026-12-02"),
+            self.dated(3, 230.79, "OXXO CENTRO", "2026-12-02"),
+        ]
+        self.assertEqual(probable_duplicate_groups(rows), [])
+
+    def test_short_or_generic_memos_need_a_specific_prefix(self) -> None:
+        self.assertFalse(memo_probably_matches("UBER", "UBER TRIP"))
+        self.assertTrue(
+            memo_probably_matches(
+                "AKI ISLA MUJERES", "aki isla mujeres ssf83091273800"
+            )
+        )
+        self.assertTrue(
+            memo_probably_matches(
+                "Café Ñandú Centro", "CAFE NANDU CENTRO SUCURSAL 2"
+            )
+        )
+
+    def test_authorization_numbers_must_agree(self) -> None:
+        self.assertTrue(
+            memo_probably_matches(
+                "PAGO INTERBANCARIO AUT 0034798",
+                "PAGO INTERBANCARIO AUT 34798",
+            )
+        )
+        self.assertFalse(
+            memo_probably_matches(
+                "PAGO INTERBANCARIO AUT 0722705",
+                "PAGO INTERBANCARIO AUT 0722156",
+            )
+        )
+        self.assertFalse(
+            memo_probably_matches(
+                "AKI ISLA MUJERES SSF83091273801",
+                "AKI ISLA MUJERES SSF83091273800",
+            )
+        )
+
+    def test_split_children_and_transfers_are_skipped(self) -> None:
+        child = self.dated(2, -230.79, "AKI ISLA MUJERES", "2026-12-02")
+        child.is_split_child = True
+        rows = [
+            self.dated(1, -230.79, "AKI ISLA MUJERES", "2026-12-01"),
+            child,
+            self.dated(
+                3,
+                230.79,
+                "AKI ISLA MUJERES",
+                "2026-12-02",
+                transfer_id="transfer-1",
+            ),
+        ]
+        self.assertEqual(probable_duplicate_groups(rows), [])
+
+    def test_dialog_lists_each_group_and_its_rows(self) -> None:
+        rows = [
+            self.dated(1, -230.79, "AKI ISLA MUJERES", "2026-12-01"),
+            self.dated(
+                2,
+                230.79,
+                "AKI ISLA MUJERES SSF83091273800",
+                "2026-12-04",
+            ),
+        ]
+        dialog = ProbableDuplicatesDialog([rows])
+        self.addCleanup(dialog.deleteLater)
+        tree = dialog.findChild(QTreeWidget)
+        self.assertIsNotNone(tree)
+        self.assertEqual(tree.topLevelItemCount(), 1)
+        top = tree.topLevelItem(0)
+        self.assertIn("2 transactions", top.text(0))
+        self.assertIn("230.79", top.text(0))
+        self.assertEqual(top.childCount(), 2)
+        self.assertIn("SSF83091273800", top.child(1).text(2))
 
 
 class LedgerHintTests(unittest.TestCase):
@@ -1572,6 +1695,16 @@ class LedgerHintTests(unittest.TestCase):
         self.assertNotIn(
             source_id, [row.id for row in self.window.model.rows]
         )
+
+    def test_probable_duplicates_action_opens_the_dialog(self) -> None:
+        texts = [action.text() for action in self.window.findChildren(QAction)]
+        self.assertIn("Probable duplicates…", texts)
+        with mock.patch(
+            "contapy.widgets.ledger.ProbableDuplicatesDialog"
+        ) as dialog_cls:
+            self.window.show_probable_duplicates()
+        dialog_cls.assert_called_once()
+        dialog_cls.return_value.exec.assert_called_once()
 
     def test_amount_search_filters_signed_amounts_and_ranges(self) -> None:
         self.window.search_edit.setText("amount:-400")

@@ -31,6 +31,7 @@ from PySide6.QtGui import (
     QShortcut,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QComboBox,
     QDialog,
@@ -47,11 +48,14 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
     QTableView,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from ..activity import transaction_detail
+from ..csv_io import normalize
 from ..config import ledger_status_choice
 from ..dates import format_date
 from ..db import DataStore
@@ -124,6 +128,9 @@ FILTER_DAY = 24
 CUSTOM_RANGE = "Custom range…"
 UNDO_LIMIT = 50
 ONE_TO_ONE_WINDOW_DAYS = 35
+DUPLICATE_WINDOW_DAYS = 7
+DUPLICATE_MIN_PREFIX_TOKENS = 3
+DUPLICATE_MIN_PREFIX_CHARS = 12
 ACTION_HISTORY_LIMIT = 100
 _COPIED_TRANSACTIONS: list[TransactionDraft] = []
 
@@ -352,6 +359,105 @@ def one_to_one_match_ids(
             continue
         matches.append(row.id)
     return matches
+
+
+def _memo_token(token: str) -> str:
+    """Normalize all-digit references so leading zeros do not hide a match."""
+    return token.lstrip("0") or "0" if token.isdigit() else token
+
+
+def memo_probably_matches(first: str, second: str) -> bool:
+    """Whether one memo is a specific prefix of the other.
+
+    Numeric-only tokens are compared with leading zeros removed, so
+    ``AUT 0034798`` matches ``AUT 34798``. Different authorization numbers do
+    not match merely because the words before them are the same.
+    """
+    left = [_memo_token(part) for part in normalize(first).split()]
+    right = [_memo_token(part) for part in normalize(second).split()]
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    short, longer = (left, right) if len(left) <= len(right) else (right, left)
+    if len(short) < DUPLICATE_MIN_PREFIX_TOKENS:
+        return False
+    if len(" ".join(short)) < DUPLICATE_MIN_PREFIX_CHARS:
+        return False
+    return longer[: len(short)] == short
+
+
+def probable_duplicate_groups(
+    rows: list[TransactionRow],
+    window_days: int = DUPLICATE_WINDOW_DAYS,
+    tolerance: float = 0.005,
+) -> list[list[TransactionRow]]:
+    """Group rows that look like the same transaction recorded twice.
+
+    Rows must share the same absolute amount, be within ``window_days`` of each
+    other, and have a specific memo prefix. The sign is ignored because bank
+    statements sometimes reverse the sign of the same charge. Split children,
+    transfer legs and zero amounts are skipped.
+    """
+    candidates: list[tuple[TransactionRow, date]] = []
+    for row in rows:
+        if row.is_split_child or row.transfer_id or abs(row.amount) <= tolerance:
+            continue
+        try:
+            row_day = date.fromisoformat(row.date)
+        except (TypeError, ValueError):
+            continue
+        candidates.append((row, row_day))
+
+    buckets: dict[int, list[tuple[TransactionRow, date]]] = {}
+    for row, row_day in candidates:
+        cents = int(round(abs(row.amount) * 100))
+        buckets.setdefault(cents, []).append((row, row_day))
+
+    groups: list[list[TransactionRow]] = []
+    for bucket in buckets.values():
+        if len(bucket) < 2:
+            continue
+        parent = list(range(len(bucket)))
+
+        def find(index: int) -> int:
+            while parent[index] != index:
+                parent[index] = parent[parent[index]]
+                index = parent[index]
+            return index
+
+        def union(first: int, second: int) -> None:
+            first_root, second_root = find(first), find(second)
+            if first_root != second_root:
+                parent[second_root] = first_root
+
+        for first in range(len(bucket)):
+            first_row, first_day = bucket[first]
+            for second in range(first + 1, len(bucket)):
+                second_row, second_day = bucket[second]
+                if abs((first_day - second_day).days) > window_days:
+                    continue
+                if memo_probably_matches(first_row.memo, second_row.memo):
+                    union(first, second)
+
+        components: dict[int, list[int]] = {}
+        for index in range(len(bucket)):
+            components.setdefault(find(index), []).append(index)
+        for indexes in components.values():
+            if len(indexes) < 2:
+                continue
+            group = [bucket[index][0] for index in indexes]
+            group.sort(key=lambda row: (row.date, row.id))
+            groups.append(group)
+
+    groups.sort(
+        key=lambda group: (
+            max(row.date for row in group),
+            abs(group[0].amount),
+        ),
+        reverse=True,
+    )
+    return groups
 
 
 @dataclass(frozen=True)
@@ -1120,6 +1226,105 @@ class LedgerActionHistoryDialog(QDialog):
         root.addLayout(buttons)
 
 
+class ProbableDuplicatesDialog(QDialog):
+    """Read-only list of transaction groups that look duplicated."""
+
+    def __init__(
+        self,
+        groups: list[list[TransactionRow]],
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Probable duplicates")
+        self.setModal(True)
+        self.setMinimumSize(900, 500)
+        self.resize(980, 600)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 16)
+        root.setSpacing(10)
+
+        heading = QLabel("Probable duplicates")
+        heading.setFont(font(18, 600))
+        root.addWidget(heading)
+
+        subtitle = QLabel(
+            "Same absolute amount, matching memo prefix, within ±7 days. "
+            "Opposite signs are shown too because bank statements sometimes "
+            "reverse the same charge. Review only: nothing is changed."
+        )
+        subtitle.setWordWrap(True)
+        subtitle.setFont(font(12, 400))
+        subtitle.setStyleSheet(f"color:{C.MUTED};")
+        root.addWidget(subtitle)
+
+        if groups:
+            listing = QTreeWidget()
+            listing.setColumnCount(5)
+            listing.setHeaderLabels(
+                ["Date", "Payee", "Memo", "Amount", "Source"]
+            )
+            listing.setRootIsDecorated(True)
+            listing.setAlternatingRowColors(True)
+            listing.setUniformRowHeights(True)
+            listing.setSelectionMode(
+                QAbstractItemView.SelectionMode.NoSelection
+            )
+            listing.setFont(font(12, 400))
+            header = listing.header()
+            header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+            listing.setColumnWidth(0, 150)
+            listing.setColumnWidth(1, 190)
+            listing.setColumnWidth(3, 110)
+            listing.setColumnWidth(4, 130)
+
+            for index, group in enumerate(groups, start=1):
+                amount = abs(group[0].amount)
+                top = QTreeWidgetItem(
+                    [
+                        f"Group {index} · {len(group)} transactions · "
+                        f"{money(amount)}",
+                        "",
+                        "",
+                        "",
+                        "",
+                    ]
+                )
+                top.setFont(0, font(12, 600))
+                top.setForeground(0, QColor(C.WARNING))
+                for row in group:
+                    child = QTreeWidgetItem(
+                        [
+                            format_date(row.date),
+                            row.payee,
+                            row.memo,
+                            money(row.amount),
+                            row.source,
+                        ]
+                    )
+                    child.setToolTip(2, row.memo)
+                    top.addChild(child)
+                listing.addTopLevelItem(top)
+                top.setFirstColumnSpanned(True)
+                top.setExpanded(True)
+            root.addWidget(listing, 1)
+        else:
+            empty = QLabel("No probable duplicates found in this account.")
+            empty.setFont(font(13, 400))
+            empty.setStyleSheet(f"color:{C.MUTED};")
+            root.addWidget(empty)
+            root.addStretch(1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        close = QPushButton("Close")
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setAutoDefault(False)
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
+        root.addLayout(buttons)
+
+
 class LedgerWindow(QMainWindow):
     changed = Signal()
     activity = Signal(str)
@@ -1366,6 +1571,10 @@ class LedgerWindow(QMainWindow):
             action.triggered.connect(self._match_mode_changed)
             self.match_mode_group.addAction(action)
             tools_menu.addAction(action)
+        self.act_probable_duplicates = self._action(
+            "Probable duplicates…", self.show_probable_duplicates
+        )
+        tools_menu.addAction(self.act_probable_duplicates)
 
         tools_menu.addSeparator()
         apply_menu = tools_menu.addMenu("Apply Rules")
@@ -3059,6 +3268,13 @@ class LedgerWindow(QMainWindow):
         """Open the read-only list of actions performed in this window."""
         dialog = LedgerActionHistoryDialog(
             list(self._action_history), self
+        )
+        dialog.exec()
+
+    def show_probable_duplicates(self) -> None:
+        """Open the read-only list of probable duplicate transactions."""
+        dialog = ProbableDuplicatesDialog(
+            probable_duplicate_groups(self.all_rows), self
         )
         dialog.exec()
 
