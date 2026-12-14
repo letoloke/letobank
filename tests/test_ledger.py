@@ -233,6 +233,54 @@ class ProbableDuplicateTests(unittest.TestCase):
         ]
         self.assertEqual(probable_duplicate_groups(rows), [])
 
+    def test_group_selection_actions_drive_the_ledger(self) -> None:
+        rows = [
+            self.dated(1, -230.79, "AKI ISLA MUJERES", "2026-12-01"),
+            self.dated(
+                2,
+                230.79,
+                "AKI ISLA MUJERES SSF83091273800",
+                "2026-12-04",
+            ),
+        ]
+
+        class FakeLedger:
+            def __init__(self) -> None:
+                self.all_rows = rows
+                self.calls: list[tuple] = []
+
+            def _select_ids(self, ids: list[int]) -> bool:
+                self.calls.append(("select", tuple(ids)))
+                return True
+
+            def edit_transaction(self) -> None:
+                self.calls.append(("edit",))
+
+            def _toggle_void(self) -> None:
+                self.calls.append(("void",))
+
+        ledger = FakeLedger()
+        dialog = ProbableDuplicatesDialog([rows], ledger=ledger)
+        self.addCleanup(dialog.deleteLater)
+        top = dialog.listing.topLevelItem(0)
+        top.setSelected(True)
+
+        self.assertEqual(dialog._selected_transaction_ids(), [1, 2])
+        self.assertTrue(dialog.edit_button.isEnabled())
+        self.assertTrue(dialog.void_button.isEnabled())
+
+        dialog._void_selected()
+        self.assertEqual(
+            ledger.calls,
+            [("select", (1, 2)), ("void",)],
+        )
+
+        dialog._edit_selected()
+        self.assertEqual(
+            ledger.calls[-2:],
+            [("select", (1, 2)), ("edit",)],
+        )
+
     def test_dialog_lists_each_group_and_its_rows(self) -> None:
         rows = [
             self.dated(1, -230.79, "AKI ISLA MUJERES", "2026-12-01"),

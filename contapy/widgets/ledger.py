@@ -1170,18 +1170,21 @@ class LedgerActionHistoryDialog(QDialog):
 
 
 class ProbableDuplicatesDialog(QDialog):
-    """Read-only list of transaction groups that look duplicated."""
+    """Review duplicate groups and act on their transactions."""
 
     def __init__(
         self,
         groups: list[list[TransactionRow]],
         parent: QWidget | None = None,
+        ledger=None,
     ):
         super().__init__(parent)
+        self.ledger = ledger
+        self._updating = False
         self.setWindowTitle("Probable duplicates")
         self.setModal(True)
         self.setMinimumSize(900, 500)
-        self.resize(980, 600)
+        self.resize(1040, 620)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 16)
@@ -1194,33 +1197,112 @@ class ProbableDuplicatesDialog(QDialog):
         subtitle = QLabel(
             "Same absolute amount, matching memo prefix, within ±7 days. "
             "Opposite signs are shown too because bank statements sometimes "
-            "reverse the same charge. Review only: nothing is changed."
+            "reverse the same charge. Select a group or individual rows, then "
+            "edit, void, clear, reconcile or open them in the ledger."
         )
         subtitle.setWordWrap(True)
         subtitle.setFont(font(12, 400))
         subtitle.setStyleSheet(f"color:{C.MUTED};")
         root.addWidget(subtitle)
 
-        if groups:
-            listing = QTreeWidget()
-            listing.setColumnCount(5)
-            listing.setHeaderLabels(
-                ["Date", "Payee", "Memo", "Amount", "Source"]
-            )
-            listing.setRootIsDecorated(True)
-            listing.setAlternatingRowColors(True)
-            listing.setUniformRowHeights(True)
-            listing.setSelectionMode(
-                QAbstractItemView.SelectionMode.NoSelection
-            )
-            listing.setFont(font(12, 400))
-            header = listing.header()
-            header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-            listing.setColumnWidth(0, 150)
-            listing.setColumnWidth(1, 190)
-            listing.setColumnWidth(3, 110)
-            listing.setColumnWidth(4, 130)
+        self.listing = QTreeWidget()
+        self.listing.setColumnCount(5)
+        self.listing.setHeaderLabels(
+            ["Date", "Payee", "Memo", "Amount", "Source"]
+        )
+        self.listing.setRootIsDecorated(True)
+        self.listing.setAlternatingRowColors(True)
+        self.listing.setUniformRowHeights(True)
+        self.listing.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection
+        )
+        self.listing.setFont(font(12, 400))
+        header = self.listing.header()
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.listing.setColumnWidth(0, 145)
+        self.listing.setColumnWidth(1, 190)
+        self.listing.setColumnWidth(3, 110)
+        self.listing.setColumnWidth(4, 130)
+        self.listing.itemSelectionChanged.connect(self._update_actions)
+        root.addWidget(self.listing, 1)
 
+        self.empty = QLabel("No probable duplicates found in this account.")
+        self.empty.setFont(font(13, 400))
+        self.empty.setStyleSheet(f"color:{C.MUTED};")
+        root.addWidget(self.empty)
+
+        self.count_label = QLabel("")
+        self.count_label.setFont(font(11, 400))
+        self.count_label.setStyleSheet(f"color:{C.MUTED};")
+        root.addWidget(self.count_label)
+
+        self.edit_button = QPushButton("Edit")
+        self.edit_button.setToolTip("Edit the selected transaction(s)")
+        self.void_button = QPushButton("Void / Unvoid")
+        self.void_button.setToolTip("Toggle void on the selected transaction(s)")
+        self.clear_button = QPushButton("Mark cleared")
+        self.clear_button.setToolTip("Mark the selected transaction(s) cleared")
+        self.reconcile_button = QPushButton("Mark reconciled")
+        self.reconcile_button.setToolTip(
+            "Mark the selected transaction(s) reconciled"
+        )
+        self.select_button = QPushButton("Select in ledger")
+        self.select_button.setToolTip(
+            "Close this list and select the transactions in the ledger"
+        )
+        self.refresh_button = QPushButton("Refresh list")
+        self.refresh_button.setToolTip("Recalculate probable duplicate groups")
+        for button in (
+            self.edit_button,
+            self.void_button,
+            self.clear_button,
+            self.reconcile_button,
+            self.select_button,
+            self.refresh_button,
+        ):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setAutoDefault(False)
+        self.edit_button.clicked.connect(self._edit_selected)
+        self.void_button.clicked.connect(self._void_selected)
+        self.clear_button.clicked.connect(self._clear_selected)
+        self.reconcile_button.clicked.connect(self._reconcile_selected)
+        self.select_button.clicked.connect(self._select_in_ledger)
+        self.refresh_button.clicked.connect(self._reload_groups)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
+        for button in (
+            self.edit_button,
+            self.void_button,
+            self.clear_button,
+            self.reconcile_button,
+            self.select_button,
+        ):
+            actions.addWidget(button)
+        actions.addStretch(1)
+        actions.addWidget(self.refresh_button)
+        root.addLayout(actions)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        close = QPushButton("Close")
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setAutoDefault(False)
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
+        root.addLayout(buttons)
+
+        self._set_groups(groups)
+        self._update_actions()
+
+    def _set_groups(self, groups: list[list[TransactionRow]]) -> None:
+        selected = set(self._selected_transaction_ids())
+        self._updating = True
+        self.listing.setUpdatesEnabled(False)
+        try:
+            self.listing.clear()
+            self.empty.setVisible(not groups)
+            self.listing.setVisible(bool(groups))
             for index, group in enumerate(groups, start=1):
                 amount = abs(group[0].amount)
                 top = QTreeWidgetItem(
@@ -1245,27 +1327,90 @@ class ProbableDuplicatesDialog(QDialog):
                             row.source,
                         ]
                     )
+                    child.setData(0, Qt.ItemDataRole.UserRole, row.id)
                     child.setToolTip(2, row.memo)
                     top.addChild(child)
-                listing.addTopLevelItem(top)
+                self.listing.addTopLevelItem(top)
                 top.setFirstColumnSpanned(True)
                 top.setExpanded(True)
-            root.addWidget(listing, 1)
-        else:
-            empty = QLabel("No probable duplicates found in this account.")
-            empty.setFont(font(13, 400))
-            empty.setStyleSheet(f"color:{C.MUTED};")
-            root.addWidget(empty)
-            root.addStretch(1)
+                for child_index in range(top.childCount()):
+                    child = top.child(child_index)
+                    if child.data(0, Qt.ItemDataRole.UserRole) in selected:
+                        child.setSelected(True)
+            self.count_label.setText(
+                f"{len(groups)} group(s) · "
+                f"{sum(len(group) for group in groups)} transaction(s)"
+            )
+        finally:
+            self.listing.setUpdatesEnabled(True)
+            self._updating = False
+        self._update_actions()
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        close = QPushButton("Close")
-        close.setCursor(Qt.CursorShape.PointingHandCursor)
-        close.setAutoDefault(False)
-        close.clicked.connect(self.accept)
-        buttons.addWidget(close)
-        root.addLayout(buttons)
+    def _selected_transaction_ids(self) -> list[int]:
+        ids: list[int] = []
+        seen: set[int] = set()
+        for item in self.listing.selectedItems():
+            direct = item.data(0, Qt.ItemDataRole.UserRole)
+            if direct is not None:
+                candidates = [direct]
+            else:
+                candidates = [
+                    item.child(index).data(0, Qt.ItemDataRole.UserRole)
+                    for index in range(item.childCount())
+                ]
+            for raw in candidates:
+                if raw is None:
+                    continue
+                transaction_id = int(raw)
+                if transaction_id not in seen:
+                    seen.add(transaction_id)
+                    ids.append(transaction_id)
+        return ids
+
+    def _update_actions(self) -> None:
+        if self._updating:
+            return
+        enabled = bool(self._selected_transaction_ids()) and self.ledger is not None
+        for button in (
+            self.edit_button,
+            self.void_button,
+            self.clear_button,
+            self.reconcile_button,
+            self.select_button,
+        ):
+            button.setEnabled(enabled)
+
+    def _run_ledger_action(self, action) -> None:
+        ids = self._selected_transaction_ids()
+        if not ids or self.ledger is None:
+            return
+        self.ledger._select_ids(ids)
+        action()
+        self._reload_groups()
+
+    def _edit_selected(self) -> None:
+        self._run_ledger_action(self.ledger.edit_transaction)
+
+    def _void_selected(self) -> None:
+        self._run_ledger_action(self.ledger._toggle_void)
+
+    def _clear_selected(self) -> None:
+        self._run_ledger_action(lambda: self.ledger._set_cleared(True))
+
+    def _reconcile_selected(self) -> None:
+        self._run_ledger_action(lambda: self.ledger._set_reconciled(True))
+
+    def _select_in_ledger(self) -> None:
+        ids = self._selected_transaction_ids()
+        if not ids or self.ledger is None:
+            return
+        self.ledger._select_ids(ids)
+        self.accept()
+
+    def _reload_groups(self) -> None:
+        if self.ledger is not None:
+            self._set_groups(probable_duplicate_groups(self.ledger.all_rows))
+        self._update_actions()
 
 
 class LedgerWindow(QMainWindow):
@@ -3227,7 +3372,7 @@ class LedgerWindow(QMainWindow):
     def show_probable_duplicates(self) -> None:
         """Open the read-only list of probable duplicate transactions."""
         dialog = ProbableDuplicatesDialog(
-            probable_duplicate_groups(self.all_rows), self
+            probable_duplicate_groups(self.all_rows), self, ledger=self
         )
         dialog.exec()
 
