@@ -266,6 +266,8 @@ class StatementMatchDialogTests(unittest.TestCase):
         )
         self.addCleanup(dialog.deleteLater)
 
+        self.assertEqual(dialog.start_edit.width(), 195)
+        self.assertEqual(dialog.end_edit.width(), 195)
         self.assertEqual(dialog.table.rowCount(), 1)
         self.assertEqual(
             dialog.table.item(0, 0).checkState(), Qt.CheckState.Checked

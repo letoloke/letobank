@@ -309,7 +309,7 @@ class StatementMatchDialog(QDialog):
         for editor in (self.start_edit, self.end_edit):
             editor.setCalendarPopup(True)
             editor.setDisplayFormat("yyyy-MM-dd")
-            editor.setFixedWidth(130)
+            editor.setFixedWidth(195)
         dates.addWidget(self.start_edit)
         dates.addWidget(QLabel("to"))
         dates.addWidget(self.end_edit)
