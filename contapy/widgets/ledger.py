@@ -63,6 +63,11 @@ from ..models import Account, Balance, SplitDraft, TransactionDraft, Transaction
 from ..money import money
 from ..portal import choose_file, save_file
 from ..search_text import fold_search
+from ..statement_match import (
+    ONE_TO_ONE_WINDOW_DAYS,
+    exact_amount_ids,
+    one_to_one_match_ids,
+)
 from ..theme import C, font, terminal_theme
 from .dialogs import BulkEditDialog, DateRangeDialog, TransactionDialog
 from .icons import (
@@ -75,6 +80,11 @@ from .icons import (
 )
 from .import_dialog import CsvImportDialog
 from .rules import TemplateFromTransactionDialog, TemplatesDialog
+from .statement_match import (
+    MATCH_SOURCES,
+    StatementMatchDialog,
+    load_statement_document,
+)
 from .toast import Toast
 
 ROWS = 12
@@ -127,7 +137,6 @@ COMBINED_SETTING = "ledger_combined_amount"
 FILTER_DAY = 24
 CUSTOM_RANGE = "Custom range…"
 UNDO_LIMIT = 50
-ONE_TO_ONE_WINDOW_DAYS = 35
 DUPLICATE_WINDOW_DAYS = 7
 DUPLICATE_MIN_PREFIX_TOKENS = 3
 DUPLICATE_MIN_PREFIX_CHARS = 12
@@ -293,72 +302,6 @@ def parse_ledger_search(
         else None
     )
     return text_search, None if invalid else filters, number
-
-
-def exact_amount_ids(
-    rows: list[TransactionRow],
-    selected_ids: set[int],
-    total: float,
-    tolerance: float = 0.005,
-    *,
-    include_voided: bool = False,
-) -> list[int]:
-    """Ids of unselected rows whose amount exactly matches ``total``.
-
-    Voided rows are ignored unless ``include_voided`` is true. Alt+V uses
-    them when the only remaining match is already voided, so it can still
-    reconcile the selected rows.
-    """
-    return [
-        row.id
-        for row in rows
-        if row.id not in selected_ids
-        and (include_voided or not row.voided)
-        and abs(row.amount - total) <= tolerance
-    ]
-
-
-def one_to_one_match_ids(
-    rows: list[TransactionRow],
-    target_id: int,
-    window_days: int = ONE_TO_ONE_WINDOW_DAYS,
-    tolerance: float = 0.005,
-) -> list[int]:
-    """Ids of single rows with the same absolute amount within the window.
-
-    Sign is ignored, so an expense matches an income of the same magnitude.
-    Voided rows are included like any other candidate, while split children
-    and zero amounts are skipped. Unlike :func:`matching_subset_ids`, no
-    combination of rows is considered: every returned id pairs with the
-    target on its own. The window is inclusive and reaches ``window_days``
-    before and after the target date.
-    """
-    target = next((row for row in rows if row.id == target_id), None)
-    if target is None:
-        return []
-    try:
-        target_day = date.fromisoformat(target.date)
-    except (TypeError, ValueError):
-        return []
-    target_amount = abs(target.amount)
-    if target_amount <= tolerance:
-        return []
-    matches: list[int] = []
-    for row in rows:
-        if row.id == target_id or row.is_split_child:
-            continue
-        if abs(row.amount) <= tolerance:
-            continue
-        if abs(abs(row.amount) - target_amount) > tolerance:
-            continue
-        try:
-            row_day = date.fromisoformat(row.date)
-        except (TypeError, ValueError):
-            continue
-        if abs((row_day - target_day).days) > window_days:
-            continue
-        matches.append(row.id)
-    return matches
 
 
 def _memo_token(token: str) -> str:
@@ -1447,6 +1390,16 @@ class LedgerWindow(QMainWindow):
         account_menu.addAction(self.act_new)
         account_menu.addSeparator()
         account_menu.addAction(self.act_import)
+        match_menu = account_menu.addMenu("Match Document")
+        for source_key, label in MATCH_SOURCES:
+            action = QAction(label, self)
+            self._toast_action(action)
+            action.triggered.connect(
+                lambda _checked=False, key=source_key: self.match_document(
+                    key
+                )
+            )
+            match_menu.addAction(action)
         account_menu.addAction(self.act_export)
         account_menu.addSeparator()
         account_menu.addAction(self.act_close)
@@ -3459,6 +3412,44 @@ class LedgerWindow(QMainWindow):
         )
         self._keep_selection_after_change(new_ids)
         self._show_hint(f"Pasted {len(new_ids)} transaction(s)")
+
+    def match_document(self, source_key: str) -> None:
+        """Match one imported document against this ledger account."""
+        if self.account is None:
+            return
+        document = load_statement_document(self, self.account, source_key)
+        if document is None:
+            return
+        dialog = StatementMatchDialog(
+            self.store, self.account, document, self
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        matches = dialog.selected_matches()
+        ids = list(
+            dict.fromkeys(
+                match.ledger.id
+                for match in matches
+                if match.ledger is not None
+            )
+        )
+        if not ids:
+            return
+        before = self.store.snapshot_transactions(ids)
+        reconciled = dialog.mark_reconciled()
+        self.store.update_transaction_flags(
+            ids,
+            cleared=True,
+            reconciled=True if reconciled else None,
+        )
+        self._push_undo("match statement", before, ids)
+        self._log_activity(
+            f"Matched {len(ids)} transaction(s) to {document.source} "
+            f"document · marked {'reconciled' if reconciled else 'cleared'}"
+        )
+        self.reload()
+        self.changed.emit()
+        self.show_toast(f"Matched {len(ids)} transaction(s)")
 
     def import_csv(self) -> None:
         path = choose_file(
