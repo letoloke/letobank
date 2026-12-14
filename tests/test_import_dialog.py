@@ -126,6 +126,66 @@ class ImportDialogTests(unittest.TestCase):
         self.assertIn("1 duplicate(s) not selected", dialog.status_label.text())
         dialog.deleteLater()
 
+    def test_account_duplicate_window_uses_the_chosen_days(self) -> None:
+        account_id = self.store.add_account(
+            "Window bank", "Bank", 0, True, 7
+        )
+        seed = self.write_csv(
+            "window-seed.csv", ["2031-01-01,10,Same memo,"]
+        )
+        self.store.import_csv(seed, account_id=account_id)
+
+        target = self.write_csv(
+            "window-target.csv", ["2031-01-04,10,Same memo,"]
+        )
+        dialog = CsvImportDialog(
+            self.store,
+            self.store.accounts(),
+            target,
+            account_id,
+        )
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertEqual(dialog.skip_row_indexes(), {0})
+        dialog.deleteLater()
+
+        late = self.write_csv(
+            "window-late.csv", ["2031-01-09,10,Same memo,"]
+        )
+        dialog = CsvImportDialog(
+            self.store,
+            self.store.accounts(),
+            late,
+            account_id,
+        )
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Checked
+        )
+        dialog.deleteLater()
+
+    def test_account_without_the_window_keeps_exact_date_detection(self) -> None:
+        account_id = self.store.add_account(
+            "Exact bank", "Bank", 0, False, 7
+        )
+        seed = self.write_csv(
+            "exact-seed.csv", ["2031-02-01,10,Exact memo,"]
+        )
+        self.store.import_csv(seed, account_id=account_id)
+        target = self.write_csv(
+            "exact-target.csv", ["2031-02-04,10,Exact memo,"]
+        )
+        dialog = CsvImportDialog(
+            self.store,
+            self.store.accounts(),
+            target,
+            account_id,
+        )
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Checked
+        )
+        dialog.deleteLater()
+
     def test_multiple_rows_can_be_unchecked_at_once(self) -> None:
         target = self.write_csv(
             "bulk.csv",

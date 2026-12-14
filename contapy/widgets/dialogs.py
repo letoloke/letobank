@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QStackedWidget,
     QTabWidget,
     QTableWidget,
@@ -1770,6 +1771,18 @@ class AccountDialog(QDialog):
         self.opening_spin.setDecimals(2)
         self.opening_spin.setGroupSeparatorShown(True)
         form.addRow("Opening balance", self.opening_spin)
+
+        self.duplicate_window_check = QCheckBox("Use a date window")
+        form.addRow("Duplicates", self.duplicate_window_check)
+        self.duplicate_window_days = QSpinBox()
+        self.duplicate_window_days.setRange(1, 365)
+        self.duplicate_window_days.setSuffix(" days")
+        self.duplicate_window_days.setValue(7)
+        self.duplicate_window_days.setEnabled(False)
+        self.duplicate_window_check.toggled.connect(
+            self.duplicate_window_days.setEnabled
+        )
+        form.addRow("Window size", self.duplicate_window_days)
         root.addLayout(form)
 
         self.note = QLabel(
@@ -1780,6 +1793,14 @@ class AccountDialog(QDialog):
         self.note.setFont(font(12, 400))
         self.note.setStyleSheet(f"color:{C.MUTED};")
         root.addWidget(self.note)
+        self.duplicate_note = QLabel(
+            "With a window, the import preview treats the same memo "
+            "(or payee) and amount as a duplicate within the chosen days."
+        )
+        self.duplicate_note.setWordWrap(True)
+        self.duplicate_note.setFont(font(11, 400))
+        self.duplicate_note.setStyleSheet(f"color:{C.MUTED_DARK};")
+        root.addWidget(self.duplicate_note)
 
         buttons = QDialogButtonBox()
         cancel = buttons.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
@@ -1805,6 +1826,15 @@ class AccountDialog(QDialog):
                 if account.kind == "Credit card"
                 else account.opening
             )
+            self.duplicate_window_check.setChecked(
+                account.duplicate_window_enabled
+            )
+            self.duplicate_window_days.setValue(
+                max(1, account.duplicate_window_days)
+            )
+            self.duplicate_window_days.setEnabled(
+                account.duplicate_window_enabled
+            )
         self._kind_changed()
 
     def _kind_changed(self, _index: int | None = None) -> None:
@@ -1825,7 +1855,7 @@ class AccountDialog(QDialog):
             return
         super().accept()
 
-    def values(self) -> tuple[str, str, float]:
+    def values(self) -> tuple[str, str, float, bool, int]:
         kind = self.kind_combo.currentData()
         opening = self.opening_spin.value()
         if kind == "Credit card":
@@ -1834,6 +1864,8 @@ class AccountDialog(QDialog):
             self.name_edit.text().strip(),
             kind,
             opening,
+            self.duplicate_window_check.isChecked(),
+            self.duplicate_window_days.value(),
         )
 
 

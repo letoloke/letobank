@@ -14,6 +14,8 @@ class Account:
     opening: float = 0.0
     unreconciled: int = 0
     sort_order: int = 0
+    duplicate_window_enabled: bool = False
+    duplicate_window_days: int = 7
 
     @property
     def warning(self) -> bool:

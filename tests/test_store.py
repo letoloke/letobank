@@ -255,6 +255,25 @@ class StoreTests(unittest.TestCase):
         self.store.update_transaction_flags([tx_id], voided=False)
         self.assertAlmostEqual(self.store.balances()[account_id].today, 60.0, places=2)
 
+    def test_account_duplicate_window_round_trip(self) -> None:
+        account_id = self.store.add_account(
+            "Window", "Bank", 0, True, 10
+        )
+        account = next(
+            a for a in self.store.accounts() if a.id == account_id
+        )
+        self.assertTrue(account.duplicate_window_enabled)
+        self.assertEqual(account.duplicate_window_days, 10)
+
+        self.store.update_account(
+            account_id, "Window", "Bank", 0, False, 3
+        )
+        account = next(
+            a for a in self.store.accounts() if a.id == account_id
+        )
+        self.assertFalse(account.duplicate_window_enabled)
+        self.assertEqual(account.duplicate_window_days, 3)
+
     def test_account_warning_tracks_unreconciled_transactions(self) -> None:
         account_id = self.store.add_account("Test account", "Bank")
 
@@ -370,6 +389,14 @@ class StoreTests(unittest.TestCase):
             self.assertTrue(
                 {"reconciled", "remind", "flagged", "voided", "payment", "number", "tags", "source", "transfer_id"}
                 <= columns
+            )
+            account_columns = {
+                r[1]
+                for r in migrated.conn.execute("PRAGMA table_info(accounts)")
+            }
+            self.assertTrue(
+                {"duplicate_window_enabled", "duplicate_window_days"}
+                <= account_columns
             )
             balance = migrated.balances()[1]
             self.assertAlmostEqual(balance.reconciled, 75.0, places=2)

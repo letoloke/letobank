@@ -814,8 +814,16 @@ class MainWindow(QMainWindow):
         dialog = AccountDialog(parent=self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        name, kind, opening = dialog.values()
-        account_id = self.store.add_account(name, kind, opening)
+        name, kind, opening, duplicate_window, duplicate_days = (
+            dialog.values()
+        )
+        account_id = self.store.add_account(
+            name,
+            kind,
+            opening,
+            duplicate_window,
+            duplicate_days,
+        )
         self._record_activity(
             "New account", f"{name} · {kind} · opening {money(opening)}"
         )
@@ -861,8 +869,17 @@ class MainWindow(QMainWindow):
         dialog = AccountDialog(account, parent=self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        name, kind, opening = dialog.values()
-        self.store.update_account(account_id, name, kind, opening)
+        name, kind, opening, duplicate_window, duplicate_days = (
+            dialog.values()
+        )
+        self.store.update_account(
+            account_id,
+            name,
+            kind,
+            opening,
+            duplicate_window,
+            duplicate_days,
+        )
         self._record_activity("Edited account", name)
         self.refresh_all()
         self.show_toast(f"Saved {name}")

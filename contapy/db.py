@@ -104,7 +104,9 @@ CREATE TABLE IF NOT EXISTS accounts (
     opening         REAL NOT NULL DEFAULT 0,
     warning         INTEGER NOT NULL DEFAULT 0,
     sort_order      INTEGER NOT NULL DEFAULT 0,
-    last_reconciled TEXT
+    last_reconciled TEXT,
+    duplicate_window_enabled INTEGER NOT NULL DEFAULT 0,
+    duplicate_window_days    INTEGER NOT NULL DEFAULT 7
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -542,6 +544,7 @@ def default_db_path() -> Path:
 BACKUP_DIR_NAME = "dailylbaka"
 IMPORT_BACKUP_DIR_NAME = "import-backups"
 LAST_IMPORT_KEY = "last_import"
+ImportAmountKey = tuple[int, str, str, float]
 ImportFingerprint = tuple[int, str, str, str, float]
 
 
@@ -584,14 +587,13 @@ def _budget_period(anchor: date, start_day: int) -> tuple[date, date]:
     return start, next_start - timedelta(days=1)
 
 
-def import_fingerprint(
-    account_id: int, date_text: str, amount: float, memo: str, payee: str
-) -> ImportFingerprint:
-    """Identity used to spot CSV rows already present in a ledger.
+def import_amount_key(
+    account_id: int, amount: float, memo: str, payee: str
+) -> ImportAmountKey:
+    """Memo/payee + signed amount, without the date.
 
-    The memo is the primary field. Date and amount disambiguate recurring
-    payments that happen to share a memo. When the memo is empty the payee is
-    used instead, so rows without a description still get a useful check.
+    Used by the optional per-account date window, where the same row may arrive
+    with a slightly different posting date.
     """
     memo_key = normalize_for_duplicates(memo)
     if memo_key:
@@ -602,7 +604,20 @@ def import_fingerprint(
             kind, text = "payee", payee_key
         else:
             kind, text = "blank", ""
-    return (int(account_id), kind, text, date_text, round(float(amount), 2))
+    return (int(account_id), kind, text, round(float(amount), 2))
+
+
+def import_fingerprint(
+    account_id: int, date_text: str, amount: float, memo: str, payee: str
+) -> ImportFingerprint:
+    """Identity used to spot CSV rows already present in a ledger.
+
+    The memo is the primary field. Date and amount disambiguate recurring
+    payments that happen to share a memo. When the memo is empty the payee is
+    used instead, so rows without a description still get a useful check.
+    """
+    key = import_amount_key(account_id, amount, memo, payee)
+    return (key[0], key[1], key[2], date_text, key[3])
 
 
 _SYNC_STATUS_FLAGS: dict[str, dict[str, bool]] = {
@@ -650,6 +665,19 @@ class DataStore:
             self.conn.execute(
                 "ALTER TABLE categories ADD COLUMN parent_id INTEGER "
                 "REFERENCES categories(id) ON DELETE SET NULL"
+            )
+        account_columns = {
+            row[1] for row in self.conn.execute("PRAGMA table_info(accounts)")
+        }
+        if "duplicate_window_enabled" not in account_columns:
+            self.conn.execute(
+                "ALTER TABLE accounts ADD COLUMN duplicate_window_enabled "
+                "INTEGER NOT NULL DEFAULT 0"
+            )
+        if "duplicate_window_days" not in account_columns:
+            self.conn.execute(
+                "ALTER TABLE accounts ADD COLUMN duplicate_window_days "
+                "INTEGER NOT NULL DEFAULT 7"
             )
         columns = {row[1] for row in self.conn.execute("PRAGMA table_info(transactions)")}
         if "reconciled" not in columns:
@@ -1004,6 +1032,7 @@ class DataStore:
         rows = self._rows(
             """
             SELECT a.id, a.name, a.kind, a.opening, a.sort_order,
+                   a.duplicate_window_enabled, a.duplicate_window_days,
                    (
                        SELECT COUNT(*)
                        FROM transactions t
@@ -1025,6 +1054,8 @@ class DataStore:
                 opening=float(r["opening"]),
                 unreconciled=int(r["unreconciled"] or 0),
                 sort_order=r["sort_order"],
+                duplicate_window_enabled=bool(r["duplicate_window_enabled"]),
+                duplicate_window_days=int(r["duplicate_window_days"]),
             )
             for r in rows
         ]
@@ -1035,19 +1066,51 @@ class DataStore:
                 return account
         return None
 
-    def add_account(self, name: str, kind: str, opening: float = 0.0) -> int:
+    def add_account(
+        self,
+        name: str,
+        kind: str,
+        opening: float = 0.0,
+        duplicate_window_enabled: bool = False,
+        duplicate_window_days: int = 7,
+    ) -> int:
         row = self.conn.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM accounts").fetchone()
         cur = self.conn.execute(
-            "INSERT INTO accounts(name, kind, opening, sort_order) VALUES (?,?,?,?)",
-            (name.strip(), kind, float(opening), row[0]),
+            "INSERT INTO accounts(name, kind, opening, sort_order, "
+            "duplicate_window_enabled, duplicate_window_days) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                name.strip(),
+                kind,
+                float(opening),
+                row[0],
+                1 if duplicate_window_enabled else 0,
+                max(1, int(duplicate_window_days)),
+            ),
         )
         self.conn.commit()
         return int(cur.lastrowid)
 
-    def update_account(self, account_id: int, name: str, kind: str, opening: float) -> None:
+    def update_account(
+        self,
+        account_id: int,
+        name: str,
+        kind: str,
+        opening: float,
+        duplicate_window_enabled: bool = False,
+        duplicate_window_days: int = 7,
+    ) -> None:
         self.conn.execute(
-            "UPDATE accounts SET name=?, kind=?, opening=? WHERE id=?",
-            (name.strip(), kind, float(opening), account_id),
+            "UPDATE accounts SET name=?, kind=?, opening=?, "
+            "duplicate_window_enabled=?, duplicate_window_days=? WHERE id=?",
+            (
+                name.strip(),
+                kind,
+                float(opening),
+                1 if duplicate_window_enabled else 0,
+                max(1, int(duplicate_window_days)),
+                account_id,
+            ),
         )
         if kind != "Loan":
             self.conn.execute(
@@ -4921,13 +4984,14 @@ class DataStore:
         )
         self.conn.commit()
 
-    def import_fingerprints(self, account_ids: list[int] | None = None) -> set[ImportFingerprint]:
-        """Fingerprints for duplicate detection during CSV import.
+    def import_duplicate_index(
+        self, account_ids: list[int] | None = None
+    ) -> tuple[set[ImportFingerprint], dict[ImportAmountKey, list[str]]]:
+        """Exact fingerprints plus date lists for per-account date windows.
 
         Voided transactions are included: they remain in the ledger for audit
         purposes and should still be recognised when the same bank row is
-        imported again. The preview leaves duplicates unchecked, so they can
-        still be imported deliberately.
+        imported again.
         """
         sql = (
             "SELECT account_id, date, memo, payee, amount "
@@ -4937,19 +5001,29 @@ class DataStore:
         if account_ids is not None:
             ids = list(dict.fromkeys(int(account_id) for account_id in account_ids))
             if not ids:
-                return set()
+                return set(), {}
             sql += f" AND account_id IN ({','.join('?' * len(ids))})"
             params = tuple(ids)
-        return {
-            import_fingerprint(
-                int(row["account_id"]),
-                str(row["date"]),
-                float(row["amount"]),
-                str(row["memo"] or ""),
-                str(row["payee"] or ""),
+        fingerprints: set[ImportFingerprint] = set()
+        dates: dict[ImportAmountKey, list[str]] = {}
+        for row in self.conn.execute(sql, params):
+            account_id = int(row["account_id"])
+            date_text = str(row["date"])
+            amount = float(row["amount"])
+            memo = str(row["memo"] or "")
+            payee = str(row["payee"] or "")
+            fingerprints.add(
+                import_fingerprint(
+                    account_id, date_text, amount, memo, payee
+                )
             )
-            for row in self.conn.execute(sql, params)
-        }
+            key = import_amount_key(account_id, amount, memo, payee)
+            dates.setdefault(key, []).append(date_text)
+        return fingerprints, dates
+
+    def import_fingerprints(self, account_ids: list[int] | None = None) -> set[ImportFingerprint]:
+        """Fingerprints for duplicate detection during CSV import."""
+        return self.import_duplicate_index(account_ids)[0]
 
     def import_csv(
         self,

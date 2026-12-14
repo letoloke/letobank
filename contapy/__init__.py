@@ -1,3 +1,3 @@
 """ContaPy — a local-first personal finance dashboard."""
 
-__version__ = "1.41.0"
+__version__ = "1.42.0"

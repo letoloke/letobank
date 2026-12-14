@@ -164,10 +164,12 @@ class CreditCardSignTests(unittest.TestCase):
         self.addCleanup(dialog.deleteLater)
         self.assertEqual(dialog.opening_spin.value(), 0.0)
         dialog.opening_spin.setValue(250.0)
-        name, kind, opening = dialog.values()
+        name, kind, opening, duplicate_window, duplicate_days = dialog.values()
         self.assertEqual(name, "Nu")
         self.assertEqual(kind, "Credit card")
         self.assertEqual(opening, -250.0)
+        self.assertFalse(duplicate_window)
+        self.assertEqual(duplicate_days, 7)
         self.assertIn("amount you owe", dialog.note.text())
 
     def test_new_credit_card_expense_is_stored_negative(self) -> None:
