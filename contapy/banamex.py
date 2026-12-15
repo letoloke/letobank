@@ -69,7 +69,20 @@ class _FirstTableParser(HTMLParser):
         self._in_cell = False
         self._cell: list[str] = []
         self._row: list[str] = []
+        self._row_pending: list[bool] = []
+        self._cell_pending = False
         self.rows: list[list[str]] = []
+        self.pending_rows: list[list[bool]] = []
+
+    @staticmethod
+    def _has_status_marker(attrs) -> bool:
+        classes = {
+            part.casefold()
+            for name, value in attrs
+            if name == "class" and value
+            for part in value.split()
+        }
+        return "circle" in classes or "inprocess" in classes
 
     def handle_starttag(self, tag: str, attrs) -> None:
         if tag == "table":
@@ -81,9 +94,13 @@ class _FirstTableParser(HTMLParser):
         if tag == "tr":
             self._in_row = True
             self._row = []
+            self._row_pending = []
         elif tag in ("td", "th") and self._in_row:
             self._in_cell = True
             self._cell = []
+            self._cell_pending = False
+        elif self._in_cell and self._has_status_marker(attrs):
+            self._cell_pending = True
 
     def handle_endtag(self, tag: str) -> None:
         if not self._in_table:
@@ -93,10 +110,12 @@ class _FirstTableParser(HTMLParser):
             self._done = True
         elif tag == "tr" and self._in_row:
             self.rows.append(self._row)
+            self.pending_rows.append(self._row_pending)
             self._in_row = False
             self._in_cell = False
         elif tag in ("td", "th") and self._in_cell:
             self._row.append(" ".join(self._cell).strip())
+            self._row_pending.append(self._cell_pending)
             self._in_cell = False
 
     def handle_data(self, data: str) -> None:
@@ -106,7 +125,9 @@ class _FirstTableParser(HTMLParser):
                 self._cell.append(text)
 
 
-def _read_statement(path: str | Path) -> tuple[list[list[str]], str]:
+def _read_statement(
+    path: str | Path,
+) -> tuple[list[list[str]], list[list[bool]], str]:
     raw = Path(path).read_bytes()
     try:
         text = raw.decode("windows-1252")
@@ -114,7 +135,7 @@ def _read_statement(path: str | Path) -> tuple[list[list[str]], str]:
         text = raw.decode("utf-8", errors="replace")
     parser = _FirstTableParser()
     parser.feed(text)
-    return parser.rows, text
+    return parser.rows, parser.pending_rows, text
 
 
 def _statement_year(text: str, path: str | Path) -> tuple[int, int | None]:
@@ -171,7 +192,7 @@ def transform(src: str | Path, dst: str | Path) -> tuple[int, int, int]:
 
     Returns ``(rows_written, rows_skipped, statement_year)``.
     """
-    rows, text = _read_statement(src)
+    rows, pending_rows, text = _read_statement(src)
     year, reference_month = _statement_year(text, src)
 
     has_header = any(
@@ -185,7 +206,7 @@ def transform(src: str | Path, dst: str | Path) -> tuple[int, int, int]:
 
     output: list[dict[str, str]] = []
     skipped = 0
-    for row in rows:
+    for row_index, row in enumerate(rows):
         if len(row) < 3:
             continue
         fecha, description, amount_text = row[0], row[1], row[2]
@@ -196,7 +217,12 @@ def transform(src: str | Path, dst: str | Path) -> tuple[int, int, int]:
         if parsed is None or amount is None:
             skipped += 1
             continue
-        pending = "en proceso" in amount_text.casefold()
+        markers = (
+            pending_rows[row_index]
+            if row_index < len(pending_rows)
+            else []
+        )
+        pending = "en proceso" in amount_text.casefold() or any(markers)
         output.append(
             {
                 "Fecha": parsed,

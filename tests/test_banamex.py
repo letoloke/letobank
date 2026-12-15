@@ -81,6 +81,30 @@ class BanamexTransformTests(unittest.TestCase):
             (True, False, False, False, False),
         )
 
+    def test_circle_marker_without_text_marks_row_pending(self) -> None:
+        path = self.folder / "circle.html"
+        path.write_text(
+            "<html><body>"
+            "<label>Domingo 13 de Diciembre de 2026, 19:40:13</label>"
+            "<table><tr><th>Fecha</th><th>Descripción</th><th>Movimientos</th></tr>"
+            "<tr><td> 13 Dic </td>"
+            "<td> AKI ISLA MUJERES SSF83091273800 </td>"
+            "<td><span class=\"black\"> $ 230.79 </span>"
+            "<span class=\"inprocess label-04 text-02\">"
+            "<div class=\"circle d-inline-block\"></div></span></td></tr>"
+            "<tr><td> 12 Dic </td><td> POSTED ROW </td>"
+            "<td><span class=\"black\"> - $ 10.00 </span></td></tr>"
+            "</table></body></html>",
+            encoding="windows-1252",
+        )
+        target = self.folder / "out.csv"
+
+        transform(path, target)
+
+        rows = self.read_output(target)
+        self.assertEqual(rows[0]["Status"], "En proceso")
+        self.assertEqual(rows[1]["Status"], "")
+
     def test_rolls_december_into_the_previous_year(self) -> None:
         source = self.write_statement(
             "Lunes 5 de Enero de 2027, 08:00:00",
