@@ -1679,14 +1679,14 @@ class FileChooserDialog(QDialog):
             hint_text = (
                 "↑↓/jk move   ⏎/→ open folder   ←/h parent   "
                 "/ search   Ctrl+L path   Ctrl+H hidden   "
-                "Ctrl+B bookmark   Ctrl+Shift+N new folder   "
+                "Ctrl+B bookmark   Alt+S sidebar   Ctrl+Shift+N new folder   "
                 "F5 refresh   esc cancel"
             )
         else:
             hint_text = (
                 "↑↓/jk move   ⏎/→ open   ←/h parent   space select   "
                 "Ctrl+A all   / search   Ctrl+L path   Ctrl+H hidden   "
-                "Ctrl+B bookmark   Ctrl+Shift+N new folder   "
+                "Ctrl+B bookmark   Alt+S sidebar   Ctrl+Shift+N new folder   "
                 "F5 refresh   esc cancel"
             )
         hints = QLabel(hint_text, self)
@@ -1742,6 +1742,11 @@ class FileChooserDialog(QDialog):
             QKeySequence("Ctrl+B"),
             self,
             activated=self._toggle_bookmark,
+        )
+        QShortcut(
+            QKeySequence("Alt+S"),
+            self,
+            activated=self._focus_sidebar,
         )
         QShortcut(
             QKeySequence("Ctrl+Shift+N"),
@@ -2052,6 +2057,12 @@ class FileChooserDialog(QDialog):
     def _focus_path(self) -> None:
         self.path_bar.path_edit.setFocus()
         self.path_bar.path_edit.selectAll()
+
+    def _focus_sidebar(self) -> None:
+        current = self.sidebar.currentItem()
+        if current is None or current.data(HEADER_ROLE):
+            self.sidebar.select_path(self.current_dir)
+        self.sidebar.setFocus(Qt.FocusReason.ShortcutFocusReason)
 
     def _create_folder(self) -> None:
         name, accepted = QInputDialog.getText(

@@ -299,6 +299,23 @@ class FileChooserTests(unittest.TestCase):
                 last_chooser_location("import.airbnb"), airbnb
             )
 
+    def test_alt_s_focuses_the_sidebar(self) -> None:
+        dialog = self.dialog(filters="All files (*)")
+        shortcuts = {
+            shortcut.key().toString(): shortcut
+            for shortcut in dialog.findChildren(QShortcut)
+        }
+        self.assertIn("Alt+S", shortcuts)
+        dialog.sidebar.setCurrentRow(-1)
+        with mock.patch.object(
+            dialog.sidebar, "select_path"
+        ) as select, mock.patch.object(
+            dialog.sidebar, "setFocus"
+        ) as focus:
+            shortcuts["Alt+S"].activated.emit()
+        select.assert_called_once_with(dialog.current_dir)
+        focus.assert_called_once()
+
     def test_ctrl_b_bookmarks_and_unbookmarks_the_current_folder(self) -> None:
         config_home = self.folder / "config-home-bookmarks"
         config_home.mkdir()
