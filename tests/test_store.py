@@ -16,6 +16,7 @@ from contapy.db import (
     DataStore,
     daily_backup_dir,
     default_db_path,
+    duplicate_memos_match,
     import_backup_dir,
     import_fingerprint,
 )
@@ -589,6 +590,28 @@ class StoreTests(unittest.TestCase):
                 "",
             ),
         )
+
+    def test_duplicate_memo_containment_handles_bank_reference_wrappers(self) -> None:
+        self.assertTrue(
+            duplicate_memos_match(
+                "MERCADOPAGO *PAMAR MAG 2105031W3",
+                "0000000000082123 MERCADOPAGO *PAMAR MAG 2105031W3 AUT. 1641516",
+            )
+        )
+        self.assertTrue(
+            duplicate_memos_match(
+                "AKI ISLA MUJERES",
+                "AKI ISLA MUJERES SSF83091273800 Retiro de tarjeta AUT. 327451",
+            )
+        )
+        # Different authorization numbers are not the same payment.
+        self.assertFalse(
+            duplicate_memos_match(
+                "PAGO INTERBANCARIO AUT 0722705",
+                "PAGO INTERBANCARIO AUT 0722156",
+            )
+        )
+        self.assertFalse(duplicate_memos_match("UBER", "UBER TRIP"))
 
     def test_metadata_and_transfer_pair(self) -> None:
         account = self.account("Banamex")

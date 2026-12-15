@@ -141,6 +141,64 @@ class ImportDialogTests(unittest.TestCase):
         self.assertIn("1 duplicate(s) not selected", dialog.status_label.text())
         dialog.deleteLater()
 
+    def test_wrapped_bank_memo_matches_as_duplicate(self) -> None:
+        account_id = self.store.add_account("Wrapped bank", "Bank", 0)
+        seed = self.write_csv(
+            "wrapped-seed.csv",
+            ["2031-05-01,-100,MERCADOPAGO *PAMAR MAG 2105031W3,"],
+        )
+        self.store.import_csv(seed, account_id=account_id)
+        same_day = self.write_csv(
+            "wrapped-same.csv",
+            [
+                "2031-05-01,-100,"
+                "0000000000082123 MERCADOPAGO *PAMAR MAG 2105031W3 AUT. 1641516,"
+            ],
+        )
+        dialog = CsvImportDialog(
+            self.store,
+            self.store.accounts(),
+            same_day,
+            account_id,
+        )
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertEqual(dialog.skip_row_indexes(), {0})
+        dialog.deleteLater()
+
+        later_day = self.write_csv(
+            "wrapped-later.csv",
+            [
+                "2031-05-04,-100,"
+                "0000000000082123 MERCADOPAGO *PAMAR MAG 2105031W3 AUT. 1641516,"
+            ],
+        )
+        dialog = CsvImportDialog(
+            self.store,
+            self.store.accounts(),
+            later_day,
+            account_id,
+        )
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Checked
+        )
+        dialog.deleteLater()
+
+        self.store.update_account(
+            account_id, "Wrapped bank", "Bank", 0, True, 7
+        )
+        dialog = CsvImportDialog(
+            self.store,
+            self.store.accounts(),
+            later_day,
+            account_id,
+        )
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        dialog.deleteLater()
+
     def test_account_duplicate_window_uses_the_chosen_days(self) -> None:
         account_id = self.store.add_account(
             "Window bank", "Bank", 0, True, 7

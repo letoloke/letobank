@@ -607,6 +607,37 @@ def import_amount_key(
     return (int(account_id), kind, text, round(float(amount), 2))
 
 
+def duplicate_memos_match(first: str, second: str) -> bool:
+    """Whether two bank memos describe the same transaction.
+
+    One normalized memo may be wrapped with extra reference text (for example
+    a leading numeric id or an ``AUT.`` suffix). The shorter memo must be a
+    specific contiguous token sequence inside the longer one.
+    """
+    left = [
+        part
+        for part in normalize_for_duplicates(first).split()
+        if part
+    ]
+    right = [
+        part
+        for part in normalize_for_duplicates(second).split()
+        if part
+    ]
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    short, longer = (left, right) if len(left) <= len(right) else (right, left)
+    if len(short) < 3 or len(" ".join(short)) < 12:
+        return False
+    size = len(short)
+    return any(
+        longer[start : start + size] == short
+        for start in range(len(longer) - size + 1)
+    )
+
+
 def import_fingerprint(
     account_id: int, date_text: str, amount: float, memo: str, payee: str
 ) -> ImportFingerprint:
@@ -4986,8 +5017,12 @@ class DataStore:
 
     def import_duplicate_index(
         self, account_ids: list[int] | None = None
-    ) -> tuple[set[ImportFingerprint], dict[ImportAmountKey, list[str]]]:
-        """Exact fingerprints plus date lists for per-account date windows.
+    ) -> tuple[
+        set[ImportFingerprint],
+        dict[ImportAmountKey, list[str]],
+        dict[tuple[int, float], list[tuple[str, str]]],
+    ]:
+        """Exact fingerprints, date windows, and memo containment candidates.
 
         Voided transactions are included: they remain in the ledger for audit
         purposes and should still be recognised when the same bank row is
@@ -5001,11 +5036,12 @@ class DataStore:
         if account_ids is not None:
             ids = list(dict.fromkeys(int(account_id) for account_id in account_ids))
             if not ids:
-                return set(), {}
+                return set(), {}, {}
             sql += f" AND account_id IN ({','.join('?' * len(ids))})"
             params = tuple(ids)
         fingerprints: set[ImportFingerprint] = set()
         dates: dict[ImportAmountKey, list[str]] = {}
+        memo_dates: dict[tuple[int, float], list[tuple[str, str]]] = {}
         for row in self.conn.execute(sql, params):
             account_id = int(row["account_id"])
             date_text = str(row["date"])
@@ -5019,7 +5055,11 @@ class DataStore:
             )
             key = import_amount_key(account_id, amount, memo, payee)
             dates.setdefault(key, []).append(date_text)
-        return fingerprints, dates
+            if memo.strip():
+                memo_dates.setdefault(
+                    (account_id, round(amount, 2)), []
+                ).append((memo, date_text))
+        return fingerprints, dates, memo_dates
 
     def import_fingerprints(self, account_ids: list[int] | None = None) -> set[ImportFingerprint]:
         """Fingerprints for duplicate detection during CSV import."""

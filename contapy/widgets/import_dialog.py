@@ -34,7 +34,12 @@ from ..csv_io import (
     statuses_from_row,
 )
 from ..dates import format_date
-from ..db import DataStore, import_amount_key, import_fingerprint
+from ..db import (
+    DataStore,
+    duplicate_memos_match,
+    import_amount_key,
+    import_fingerprint,
+)
 from ..models import Account
 from ..money import money
 from ..theme import C, font, radius
@@ -526,8 +531,10 @@ class CsvImportDialog(QDialog):
         self._update_bulk_buttons()
 
     def _refresh_preview(self, *_args) -> None:
-        existing, window_dates = self.store.import_duplicate_index(
-            [account.id for account in self.accounts]
+        existing, window_dates, memo_dates = (
+            self.store.import_duplicate_index(
+                [account.id for account in self.accounts]
+            )
         )
         accounts_by_id = {account.id: account for account in self.accounts}
         preview_rows: list[
@@ -553,22 +560,47 @@ class CsvImportDialog(QDialog):
                 )
                 is_duplicate = key in existing
                 account = accounts_by_id.get(account_id)
+                try:
+                    target_day = date.fromisoformat(date_text)
+                except (TypeError, ValueError):
+                    target_day = None
+                window_days = (
+                    account.duplicate_window_days
+                    if account is not None
+                    and account.duplicate_window_enabled
+                    else 0
+                )
                 if (
                     not is_duplicate
-                    and account is not None
-                    and account.duplicate_window_enabled
+                    and window_days > 0
+                    and target_day is not None
                 ):
                     window_key = import_amount_key(
                         account_id, stored_amount, memo, payee
                     )
-                    try:
-                        target_day = date.fromisoformat(date_text)
-                    except (TypeError, ValueError):
-                        target_day = None
-                    if target_day is not None:
-                        for existing_date in window_dates.get(
-                            window_key, ()
+                    for existing_date in window_dates.get(window_key, ()):
+                        try:
+                            existing_day = date.fromisoformat(
+                                existing_date
+                            )
+                        except (TypeError, ValueError):
+                            continue
+                        if (
+                            abs((target_day - existing_day).days)
+                            <= window_days
                         ):
+                            is_duplicate = True
+                            break
+                if not is_duplicate and memo.strip():
+                    for existing_memo, existing_date in memo_dates.get(
+                        (account_id, round(stored_amount, 2)), ()
+                    ):
+                        if not duplicate_memos_match(memo, existing_memo):
+                            continue
+                        if existing_date == date_text:
+                            is_duplicate = True
+                            break
+                        if window_days > 0 and target_day is not None:
                             try:
                                 existing_day = date.fromisoformat(
                                     existing_date
@@ -577,7 +609,7 @@ class CsvImportDialog(QDialog):
                                 continue
                             if (
                                 abs((target_day - existing_day).days)
-                                <= account.duplicate_window_days
+                                <= window_days
                             ):
                                 is_duplicate = True
                                 break
