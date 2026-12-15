@@ -1629,6 +1629,69 @@ class LedgerHintTests(unittest.TestCase):
         self.assertTrue(third.act_match_one_to_one.isChecked())
         self.assertEqual(third._match_mode, "one_to_one")
 
+    def test_match_filter_button_shows_and_clears_matched_rows(self) -> None:
+        by_amount = {row.amount: row.id for row in self.window.model.rows}
+        target_id = by_amount[-1_000.0]
+        self.window.act_highlight_matches.setChecked(True)
+        self.window._toggle_highlight_matches()
+        self.window.act_match_subset.trigger()
+        self.window._select_ids([target_id])
+        self.window._refresh_matching_highlight()
+
+        matches = {by_amount[-400.0], by_amount[-600.0]}
+        self.assertEqual(self.window._matching_ids, matches)
+        self.assertFalse(self.window.match_filter_btn.isHidden())
+        self.assertEqual(self.window.match_filter_btn.text(), "Show matches")
+
+        self.window.match_filter_btn.click()
+        self.assertTrue(self.window._match_filter_active)
+        self.assertEqual(
+            {row.id for row in self.window.model.rows}, matches
+        )
+        self.assertEqual(self.window.match_filter_btn.text(), "Clear filter")
+        self.assertFalse(self.window.match_filter_btn.isHidden())
+
+        self.window.match_filter_btn.click()
+        self.assertFalse(self.window._match_filter_active)
+        self.assertEqual(
+            len(self.window.model.rows), len(self.window.all_rows)
+        )
+        self.assertEqual(self.window._selected_ids(), [target_id])
+
+    def test_match_filter_button_works_in_exact_amount_mode(self) -> None:
+        self.store.add_transaction(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=self.window.account_id,
+                payee="Refund",
+                category_id=None,
+                amount=600,
+            )
+        )
+        self.window.reload()
+        self.window.act_match_one_to_one.trigger()
+        by_amount = {row.amount: row.id for row in self.window.model.rows}
+        target_id = by_amount[-600.0]
+        self.window._select_ids([target_id])
+        self.window._refresh_matching_highlight()
+        self.assertEqual(self.window._matching_ids, {by_amount[600.0]})
+        self.assertFalse(self.window.match_filter_btn.isHidden())
+        self.assertIn("1 matched transaction", self.window.match_filter_btn.toolTip())
+
+        self.window.match_filter_btn.click()
+        self.assertEqual(
+            {row.id for row in self.window.model.rows},
+            {by_amount[600.0]},
+        )
+        self.window.match_filter_btn.click()
+        self.assertEqual(self.window._selected_ids(), [target_id])
+
+    def test_match_filter_button_is_hidden_without_matches(self) -> None:
+        by_amount = {row.amount: row.id for row in self.window.model.rows}
+        self.window._select_ids([by_amount[-1_000.0]])
+        self.window._refresh_matching_highlight()
+        self.assertTrue(self.window.match_filter_btn.isHidden())
+
     def test_selecting_one_row_highlights_matching_subsets_read_only(
         self,
     ) -> None:

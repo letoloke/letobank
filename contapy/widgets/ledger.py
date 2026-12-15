@@ -1440,6 +1440,9 @@ class LedgerWindow(QMainWindow):
         self._highlight_live_ids: set[int] = set()
         self._highlight_voided_ids: set[int] = set()
         self._matching_ids: set[int] = set()
+        self._match_filter_active = False
+        self._match_filter_ids: set[int] = set()
+        self._match_filter_source_id: int | None = None
         self._match_mode = self.store.get_setting(
             MATCH_MODE_SETTING, "one_to_one"
         )
@@ -2038,7 +2041,18 @@ class LedgerWindow(QMainWindow):
         )
         self.keyboard_hint.clicked.connect(self.show_action_history)
         action_layout.addWidget(self.keyboard_hint)
-        action_layout.addSpacing(14)
+        self.match_filter_btn = QPushButton("Show matches")
+        self.match_filter_btn.setProperty("role", "action")
+        self.match_filter_btn.setFont(font(11, 500))
+        self.match_filter_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.match_filter_btn.setFixedWidth(116)
+        self.match_filter_btn.setAutoDefault(False)
+        self.match_filter_btn.setVisible(False)
+        self.match_filter_btn.setToolTip(
+            "Filter the ledger to only the matched transactions"
+        )
+        action_layout.addWidget(self.match_filter_btn)
+        action_layout.addSpacing(8)
         self.selected_label = QLabel("0 selected")
         self.selected_label.setFont(font(12, 400))
         self.selected_label.setStyleSheet(f"color:{C.MUTED};")
@@ -2058,6 +2072,7 @@ class LedgerWindow(QMainWindow):
         self.remind_btn.clicked.connect(self._toggle_remind)
         self.flag_btn.clicked.connect(self._toggle_flag)
         self.void_btn.clicked.connect(self._toggle_void)
+        self.match_filter_btn.clicked.connect(self._toggle_match_filter)
 
         self.date_combo.activated.connect(self._date_filter_changed)
         self.payee_combo.currentTextChanged.connect(lambda _v: self._apply_filters())
@@ -2396,6 +2411,13 @@ class LedgerWindow(QMainWindow):
                     continue
                 groups.append((row, group[1:]))
 
+        if self._match_filter_active:
+            groups = [
+                group
+                for group in groups
+                if group[0].id in self._match_filter_ids
+            ]
+
         # HomeBank shows the newest activity first by default. Split children
         # share their parent's key and stay directly beneath it.
         groups.sort(
@@ -2412,6 +2434,7 @@ class LedgerWindow(QMainWindow):
         self._update_summary()
         self._update_buttons()
         self._refresh_highlight()
+        self._update_match_filter_button()
 
     def _restore_selection(self, ids: list[int]) -> None:
         if not ids:
@@ -2502,6 +2525,48 @@ class LedgerWindow(QMainWindow):
             self.store.set_setting(MATCH_MODE_SETTING, mode)
         self._refresh_highlight()
 
+    def _update_match_filter_button(self) -> None:
+        if self._match_filter_active:
+            self.match_filter_btn.setVisible(True)
+            self.match_filter_btn.setText("Clear filter")
+            self.match_filter_btn.setToolTip(
+                "Clear the matched-only filter and restore the full ledger"
+            )
+            return
+        has_matches = bool(self._matching_ids)
+        self.match_filter_btn.setVisible(has_matches)
+        if not has_matches:
+            return
+        count = len(self._matching_ids)
+        self.match_filter_btn.setText("Show matches")
+        self.match_filter_btn.setToolTip(
+            f"Filter the ledger to only the {count} matched "
+            f"transaction{'s' if count != 1 else ''}"
+        )
+
+    def _toggle_match_filter(self) -> None:
+        if self._match_filter_active:
+            source_id = self._match_filter_source_id
+            self._match_filter_active = False
+            self._match_filter_ids = set()
+            self._match_filter_source_id = None
+            self._update_match_filter_button()
+            selected = (
+                [source_id]
+                if source_id is not None
+                and any(row.id == source_id for row in self.all_rows)
+                else None
+            )
+            self._apply_filters(selected)
+            return
+        if not self._matching_ids or len(self._selected_rows()) != 1:
+            return
+        self._match_filter_ids = set(self._matching_ids)
+        self._match_filter_source_id = self._selected_rows()[0].id
+        self._match_filter_active = True
+        self._update_match_filter_button()
+        self._apply_filters(selected_ids=[])
+
     def _refresh_matching_highlight(self) -> None:
         if self._suspend_highlight:
             return
@@ -2514,6 +2579,7 @@ class LedgerWindow(QMainWindow):
             self.delegate.matching_ids = set()
             self.table.viewport().update()
             self._set_normal_hint()
+            self._update_match_filter_button()
             return
         target = selected[0]
         if self._match_mode == "one_to_one":
@@ -2539,6 +2605,7 @@ class LedgerWindow(QMainWindow):
                     f"±{ONE_TO_ONE_WINDOW_DAYS} days"
                 )
                 self.keyboard_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
+            self._update_match_filter_button()
             return
         result = matching_subset_ids(self.model.rows, target.id)
         self._matching_ids = set(result.ids)
@@ -2571,6 +2638,7 @@ class LedgerWindow(QMainWindow):
                 "No exact subset in the 7 days before"
             )
             self.keyboard_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
+        self._update_match_filter_button()
 
     def _refresh_highlight(self) -> None:
         """Highlight subsets or one-to-one pairs, or Alt+V matches."""
@@ -2588,6 +2656,7 @@ class LedgerWindow(QMainWindow):
             ):
                 self._match_timer.start()
             self._set_normal_hint()
+            self._update_match_filter_button()
             return
         selected_live = [row for row in selected if not row.voided]
         selected_ids = {row.id for row in selected}
