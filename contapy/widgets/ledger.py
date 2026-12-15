@@ -1557,7 +1557,7 @@ class LedgerWindow(QMainWindow):
             lambda _checked=False: self.copy_transactions()
         )
         self.act_paste = QAction("Paste Transaction", self)
-        self.act_paste.setShortcut(QKeySequence("Ctrl+V"))
+        self.act_paste.setShortcut(QKeySequence("Ctrl+Shift+V"))
         self.act_paste.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self._toast_action(self.act_paste)
         self.act_paste.triggered.connect(
@@ -1639,7 +1639,10 @@ class LedgerWindow(QMainWindow):
         tools_menu.addSeparator()
         tools_menu.addAction(self._action("Toggle Remind", self._toggle_remind))
         tools_menu.addAction(self._action("Toggle Flag", self._toggle_flag))
-        tools_menu.addAction(self._action("Toggle Void", self._toggle_void))
+        self.act_toggle_void = self._action(
+            "Toggle Void", self._toggle_void, "Ctrl+V"
+        )
+        tools_menu.addAction(self.act_toggle_void)
         tools_menu.addSeparator()
         self.act_void_highlighted = self._action(
             "Void Highlighted & Reconcile Selected", self._void_highlighted, "Alt+V"
@@ -3511,7 +3514,7 @@ class LedgerWindow(QMainWindow):
             )
         else:
             self._show_hint(
-                f"Copied {len(copied)} transaction(s) — Ctrl+V to paste"
+                f"Copied {len(copied)} transaction(s) — Ctrl+Shift+V to paste"
             )
 
     def copy_memos(self) -> None:

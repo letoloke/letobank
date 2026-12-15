@@ -1232,7 +1232,10 @@ class LedgerHintTests(unittest.TestCase):
     def test_copy_shortcuts_are_ledger_scoped(self) -> None:
         self.assertEqual(self.window.act_copy.shortcut().toString(), "Ctrl+C")
         self.assertEqual(
-            self.window.act_paste.shortcut().toString(), "Ctrl+V"
+            self.window.act_paste.shortcut().toString(), "Ctrl+Shift+V"
+        )
+        self.assertEqual(
+            self.window.act_toggle_void.shortcut().toString(), "Ctrl+V"
         )
         self.assertEqual(
             self.window.act_copy_memo.shortcut().toString(), "Ctrl+Shift+C"
