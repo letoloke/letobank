@@ -4795,6 +4795,7 @@ SHORTCUT_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
             ("Ctrl+C", "Copy the selected transaction(s)"),
             ("Ctrl+Shift+V", "Paste copied transaction(s) into this account"),
             ("Ctrl+V", "Toggle void on the selected transaction(s)"),
+            ("Ctrl+B", "Toggle remind on the selected transaction(s)"),
             ("Ctrl+Shift+C", "Copy the selected memo(s)"),
             ("Ctrl+Shift+A", "Copy the selected amount(s) with thousands separators"),
             ("Ctrl+N", "New transaction"),

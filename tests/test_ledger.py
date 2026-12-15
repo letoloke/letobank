@@ -1240,6 +1240,9 @@ class LedgerHintTests(unittest.TestCase):
             self.window.act_toggle_void.shortcut().toString(), "Ctrl+V"
         )
         self.assertEqual(
+            self.window.act_toggle_remind.shortcut().toString(), "Ctrl+B"
+        )
+        self.assertEqual(
             self.window.act_copy_memo.shortcut().toString(), "Ctrl+Shift+C"
         )
         self.assertIn(self.window.act_copy, self.window.table.actions())

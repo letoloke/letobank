@@ -1745,7 +1745,10 @@ class LedgerWindow(QMainWindow):
         tools_menu.addAction(self.act_reconcile)
         tools_menu.addAction(self._action("Mark Uncleared", lambda: self._set_cleared(False)))
         tools_menu.addSeparator()
-        tools_menu.addAction(self._action("Toggle Remind", self._toggle_remind))
+        self.act_toggle_remind = self._action(
+            "Toggle Remind", self._toggle_remind, "Ctrl+B"
+        )
+        tools_menu.addAction(self.act_toggle_remind)
         tools_menu.addAction(self._action("Toggle Flag", self._toggle_flag))
         self.act_toggle_void = self._action(
             "Toggle Void", self._toggle_void, "Ctrl+V"
