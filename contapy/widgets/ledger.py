@@ -33,8 +33,10 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -45,6 +47,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QStyle,
     QStyledItemDelegate,
     QTableView,
@@ -64,7 +67,9 @@ from ..money import money
 from ..portal import choose_file, save_file
 from ..search_text import fold_search
 from ..statement_match import (
+    ONE_TO_ONE_MATCH_FIELDS,
     ONE_TO_ONE_WINDOW_DAYS,
+    OneToOneOptions,
     exact_amount_ids,
     one_to_one_match_ids,
 )
@@ -133,6 +138,7 @@ COLUMN_KEYS = (
 COLUMNS_SETTING = "ledger_columns"
 SOURCE_COLUMN_INTRO = "ledger_source_column_intro"
 MATCH_MODE_SETTING = "ledger_match_mode"
+MATCH_OPTIONS_SETTING = "ledger_match_options"
 COMBINED_SETTING = "ledger_combined_amount"
 FILTER_DAY = 24
 CUSTOM_RANGE = "Custom range…"
@@ -1413,6 +1419,104 @@ class ProbableDuplicatesDialog(QDialog):
         self._update_actions()
 
 
+class OneToOneOptionsDialog(QDialog):
+    """Edit the one-to-one exact-amount matching criteria."""
+
+    FIELD_LABELS = {
+        "memo": "Memo must match",
+        "payee": "Payee must match",
+        "category": "Category must match",
+        "payment": "Payment must match",
+        "tags": "Tags must match",
+        "number": "Number must match",
+    }
+
+    def __init__(
+        self, options: OneToOneOptions, parent: QWidget | None = None
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Exact match options")
+        self.setModal(True)
+        self.setMinimumWidth(380)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 16)
+        root.setSpacing(9)
+
+        heading = QLabel("Exact match options")
+        heading.setFont(font(18, 600))
+        root.addWidget(heading)
+
+        note = QLabel(
+            "Applies to the Exact amount (one-to-one) highlight only. "
+            "The defaults keep the standard ±35 days, sign-agnostic, "
+            "voided-included behaviour."
+        )
+        note.setWordWrap(True)
+        note.setFont(font(11, 400))
+        note.setStyleSheet(f"color:{C.MUTED};")
+        root.addWidget(note)
+
+        self.include_voided_check = QCheckBox(
+            "Include voided transactions"
+        )
+        self.include_voided_check.setChecked(options.include_voided)
+        root.addWidget(self.include_voided_check)
+
+        self.same_sign_check = QCheckBox("Sign must match")
+        self.same_sign_check.setChecked(options.require_same_sign)
+        root.addWidget(self.same_sign_check)
+
+        self.field_checks: dict[str, QCheckBox] = {}
+        for field in ONE_TO_ONE_MATCH_FIELDS:
+            check = QCheckBox(self.FIELD_LABELS[field])
+            check.setChecked(field in options.match_fields)
+            self.field_checks[field] = check
+            root.addWidget(check)
+
+        days_row = QHBoxLayout()
+        days_row.setSpacing(8)
+        days_label = QLabel("Date window")
+        days_label.setFont(font(12, 400))
+        days_row.addWidget(days_label)
+        self.days_spin = QSpinBox()
+        self.days_spin.setRange(1, 365)
+        self.days_spin.setSuffix(" days")
+        self.days_spin.setPrefix("± ")
+        self.days_spin.setValue(
+            max(1, min(365, int(options.window_days)))
+        )
+        days_row.addWidget(self.days_spin)
+        days_row.addStretch(1)
+        root.addLayout(days_row)
+
+        buttons = QDialogButtonBox()
+        cancel = buttons.addButton(
+            "Cancel", QDialogButtonBox.ButtonRole.RejectRole
+        )
+        ok = buttons.addButton(
+            "OK", QDialogButtonBox.ButtonRole.AcceptRole
+        )
+        cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        ok.setCursor(Qt.CursorShape.PointingHandCursor)
+        ok.setDefault(True)
+        buttons.rejected.connect(self.reject)
+        buttons.accepted.connect(self.accept)
+        root.addWidget(buttons)
+
+    def options(self) -> OneToOneOptions:
+        return OneToOneOptions(
+            window_days=self.days_spin.value(),
+            include_voided=self.include_voided_check.isChecked(),
+            require_same_sign=self.same_sign_check.isChecked(),
+            match_fields=tuple(
+                field
+                for field, check in self.field_checks.items()
+                if check.isChecked()
+            ),
+        )
+
+
 class LedgerWindow(QMainWindow):
     changed = Signal()
     activity = Signal(str)
@@ -1443,6 +1547,7 @@ class LedgerWindow(QMainWindow):
         self._match_filter_active = False
         self._match_filter_ids: set[int] = set()
         self._match_filter_source_id: int | None = None
+        self._one_to_one_options = self._load_one_to_one_options()
         self._match_mode = self.store.get_setting(
             MATCH_MODE_SETTING, "one_to_one"
         )
@@ -1675,6 +1780,10 @@ class LedgerWindow(QMainWindow):
             action.triggered.connect(self._match_mode_changed)
             self.match_mode_group.addAction(action)
             tools_menu.addAction(action)
+        self.act_match_options = self._action(
+            "Exact match options…", self.configure_one_to_one_options
+        )
+        tools_menu.addAction(self.act_match_options)
         self.act_probable_duplicates = self._action(
             "Probable duplicates…", self.show_probable_duplicates
         )
@@ -2514,6 +2623,89 @@ class LedgerWindow(QMainWindow):
             self.delegate.matching_ids = set()
         self._refresh_highlight()
 
+    def _load_one_to_one_options(self) -> OneToOneOptions:
+        defaults = OneToOneOptions()
+        raw = self.store.get_setting(MATCH_OPTIONS_SETTING, "") or ""
+        if not raw:
+            return defaults
+        try:
+            data = json.loads(raw)
+        except (TypeError, ValueError):
+            return defaults
+        if not isinstance(data, dict):
+            return defaults
+        window = data.get("window_days", defaults.window_days)
+        if isinstance(window, bool) or not isinstance(window, int):
+            window = defaults.window_days
+        window = max(1, min(365, window))
+
+        def bool_value(key: str, fallback: bool) -> bool:
+            value = data.get(key, fallback)
+            return value if isinstance(value, bool) else fallback
+
+        raw_fields = data.get("match_fields", [])
+        fields: tuple[str, ...] = ()
+        if isinstance(raw_fields, list):
+            selected = {
+                field for field in raw_fields if isinstance(field, str)
+            }
+            fields = tuple(
+                field
+                for field in ONE_TO_ONE_MATCH_FIELDS
+                if field in selected
+            )
+        return OneToOneOptions(
+            window_days=window,
+            include_voided=bool_value(
+                "include_voided", defaults.include_voided
+            ),
+            require_same_sign=bool_value(
+                "require_same_sign", defaults.require_same_sign
+            ),
+            match_fields=fields,
+        )
+
+    def _save_one_to_one_options(self, options: OneToOneOptions) -> None:
+        self.store.set_setting(
+            MATCH_OPTIONS_SETTING,
+            json.dumps(
+                {
+                    "window_days": int(options.window_days),
+                    "include_voided": bool(options.include_voided),
+                    "require_same_sign": bool(options.require_same_sign),
+                    "match_fields": list(options.match_fields),
+                }
+            ),
+        )
+
+    def configure_one_to_one_options(self) -> None:
+        dialog = OneToOneOptionsDialog(
+            self._one_to_one_options, self
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        options = dialog.options()
+        self._one_to_one_options = options
+        self._save_one_to_one_options(options)
+        self._refresh_highlight()
+        if len(self._selected_rows()) == 1:
+            self._match_timer.stop()
+            self._refresh_matching_highlight()
+
+    @staticmethod
+    def _one_to_one_criteria_parts(
+        options: OneToOneOptions,
+    ) -> list[str]:
+        parts: list[str] = []
+        if not options.include_voided:
+            parts.append("no voided")
+        if options.require_same_sign:
+            parts.append("same sign")
+        for field in options.match_fields:
+            if field in ONE_TO_ONE_MATCH_FIELDS:
+                parts.append(f"{field} match")
+        return parts
+
     def _match_mode_changed(self, _checked: bool = False) -> None:
         mode = (
             "one_to_one"
@@ -2583,27 +2775,45 @@ class LedgerWindow(QMainWindow):
             return
         target = selected[0]
         if self._match_mode == "one_to_one":
+            options = self._one_to_one_options
             self._matching_ids = set(
-                one_to_one_match_ids(self.model.rows, target.id)
+                one_to_one_match_ids(
+                    self.model.rows, target.id, options=options
+                )
             )
             self.delegate.matching_ids = self._matching_ids
             self.table.viewport().update()
+            criteria = self._one_to_one_criteria_parts(options)
             if self._matching_ids:
                 count = len(self._matching_ids)
                 noun = "match" if count == 1 else "matches"
+                details = [
+                    *criteria,
+                    f"±{options.window_days} days",
+                    "read-only",
+                ]
                 self.keyboard_hint.setText(
-                    f"{count} exact-amount {noun} · "
-                    f"±{ONE_TO_ONE_WINDOW_DAYS} days · read-only"
+                    " · ".join(
+                        [f"{count} exact-amount {noun}", *details]
+                    )
                 )
                 self.keyboard_hint.setStyleSheet(
                     f"color:{C.INFO}; font-weight:"
                     f"{200 if terminal_theme() else 600};"
                 )
             else:
-                self.keyboard_hint.setText(
-                    "No exact-amount match within "
-                    f"±{ONE_TO_ONE_WINDOW_DAYS} days"
-                )
+                if criteria:
+                    self.keyboard_hint.setText(
+                        "No exact-amount match · "
+                        + " · ".join(
+                            [*criteria, f"±{options.window_days} days"]
+                        )
+                    )
+                else:
+                    self.keyboard_hint.setText(
+                        "No exact-amount match within "
+                        f"±{options.window_days} days"
+                    )
                 self.keyboard_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
             self._update_match_filter_button()
             return

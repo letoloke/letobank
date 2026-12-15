@@ -17,6 +17,24 @@ from .models import TransactionRow
 ONE_TO_ONE_WINDOW_DAYS = 35
 MATCH_TOLERANCE = 0.005
 _CANDIDATE_WINDOW_DAYS = 36500
+ONE_TO_ONE_MATCH_FIELDS = (
+    "memo",
+    "payee",
+    "category",
+    "payment",
+    "tags",
+    "number",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class OneToOneOptions:
+    """User preferences for the ledger's one-to-one exact-amount mode."""
+
+    window_days: int = ONE_TO_ONE_WINDOW_DAYS
+    include_voided: bool = True
+    require_same_sign: bool = False
+    match_fields: tuple[str, ...] = ()
 
 
 def exact_amount_ids(
@@ -37,16 +55,53 @@ def exact_amount_ids(
     ]
 
 
+def _one_to_one_field_matches(
+    row: TransactionRow, target: TransactionRow, field: str
+) -> bool:
+    if field == "category":
+        return row.category_id == target.category_id
+    if field == "tags":
+        left = {
+            part
+            for part in (
+                normalize(getattr(row, "tags", "") or "").split()
+            )
+            if part
+        }
+        right = {
+            part
+            for part in (
+                normalize(getattr(target, "tags", "") or "").split()
+            )
+            if part
+        }
+        return bool(left) and bool(right) and sorted(left) == sorted(right)
+    left = normalize(str(getattr(row, field, "") or ""))
+    right = normalize(str(getattr(target, field, "") or ""))
+    return bool(left) and bool(right) and left == right
+
+
 def one_to_one_match_ids(
     rows: list[TransactionRow],
     target_id: int,
     window_days: int = ONE_TO_ONE_WINDOW_DAYS,
     tolerance: float = 0.005,
+    options: OneToOneOptions | None = None,
 ) -> list[int]:
-    """Ids of single rows with the same absolute amount within the window."""
+    """Ids of single rows matching the target's amount and options.
+
+    Without ``options`` the historical behaviour is kept: ±35 days, sign
+    ignored, voided candidates included, and no field comparison. When
+    ``options`` is supplied its window and criteria take precedence.
+    """
     target = next((row for row in rows if row.id == target_id), None)
     if target is None:
         return []
+    resolved = (
+        options
+        if options is not None
+        else OneToOneOptions(window_days=window_days)
+    )
     try:
         target_day = date.fromisoformat(target.date)
     except (TypeError, ValueError):
@@ -54,19 +109,36 @@ def one_to_one_match_ids(
     target_amount = abs(target.amount)
     if target_amount <= tolerance:
         return []
+    max_days = max(0, int(resolved.window_days))
+    fields = [
+        field
+        for field in resolved.match_fields
+        if field in ONE_TO_ONE_MATCH_FIELDS
+    ]
     matches: list[int] = []
     for row in rows:
         if row.id == target_id or row.is_split_child:
+            continue
+        if not resolved.include_voided and row.voided:
             continue
         if abs(row.amount) <= tolerance:
             continue
         if abs(abs(row.amount) - target_amount) > tolerance:
             continue
+        if resolved.require_same_sign and (
+            (row.amount >= 0) != (target.amount >= 0)
+        ):
+            continue
         try:
             row_day = date.fromisoformat(row.date)
         except (TypeError, ValueError):
             continue
-        if abs((row_day - target_day).days) > window_days:
+        if abs((row_day - target_day).days) > max_days:
+            continue
+        if any(
+            not _one_to_one_field_matches(row, target, field)
+            for field in fields
+        ):
             continue
         matches.append(row.id)
     return matches

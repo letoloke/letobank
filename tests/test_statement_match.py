@@ -18,8 +18,10 @@ from contapy.csv_io import CsvPlan
 from contapy.db import DataStore
 from contapy.models import TransactionDraft, TransactionRow
 from contapy.statement_match import (
+    OneToOneOptions,
     StatementRow,
     match_statement_rows,
+    one_to_one_match_ids,
     statement_rows_from_plan,
     statement_rows_in_range,
 )
@@ -58,6 +60,10 @@ def ledger(
     cleared: bool = True,
     reconciled: bool = False,
     voided: bool = False,
+    category_id: int | None = None,
+    payment: str = "",
+    tags: str = "",
+    number: str = "",
 ) -> TransactionRow:
     return TransactionRow(
         id=row_id,
@@ -65,7 +71,7 @@ def ledger(
         account_name="Checking",
         date=day,
         payee=payee,
-        category_id=None,
+        category_id=category_id,
         category_name="Uncategorized",
         category_color="#ffffff",
         category_kind="expense",
@@ -74,7 +80,162 @@ def ledger(
         cleared=cleared,
         reconciled=reconciled,
         voided=voided,
+        payment=payment,
+        tags=tags,
+        number=number,
     )
+
+
+class OneToOneOptionsTests(unittest.TestCase):
+    def test_defaults_preserve_the_original_behaviour(self) -> None:
+        options = OneToOneOptions()
+        self.assertEqual(options.window_days, 35)
+        self.assertTrue(options.include_voided)
+        self.assertFalse(options.require_same_sign)
+        self.assertEqual(options.match_fields, ())
+        rows = [
+            ledger(1, -500, "2026-02-14"),
+            ledger(2, 500, "2026-02-15"),
+            ledger(3, -500, "2026-02-14", voided=True),
+        ]
+        self.assertEqual(one_to_one_match_ids(rows, 1), [2, 3])
+
+    def test_include_voided_false_skips_voided_candidates(self) -> None:
+        rows = [
+            ledger(1, -500, "2026-02-14", voided=True),
+            ledger(2, -500, "2026-02-14", voided=True),
+            ledger(3, 500, "2026-02-15"),
+        ]
+        options = OneToOneOptions(include_voided=False)
+        self.assertEqual(
+            one_to_one_match_ids(rows, 1, options=options), [3]
+        )
+
+    def test_require_same_sign_rejects_opposite_sign(self) -> None:
+        rows = [
+            ledger(1, -500, "2026-02-14"),
+            ledger(2, 500, "2026-02-14"),
+            ledger(3, -500, "2026-02-15"),
+        ]
+        options = OneToOneOptions(require_same_sign=True)
+        self.assertEqual(
+            one_to_one_match_ids(rows, 1, options=options), [3]
+        )
+
+    def test_window_days_is_inclusive_and_configurable(self) -> None:
+        rows = [
+            ledger(1, -500, "2026-02-14"),
+            ledger(2, -500, "2026-02-11"),
+            ledger(3, -500, "2026-02-10"),
+        ]
+        self.assertEqual(
+            one_to_one_match_ids(
+                rows, 1, options=OneToOneOptions(window_days=3)
+            ),
+            [2],
+        )
+
+    def test_each_match_field_requires_a_normalized_non_empty_match(self) -> None:
+        base = dict(amount=-500, day="2026-02-14")
+        cases = [
+            (
+                "memo",
+                ledger(1, memo="Café, Shop", **base),
+                ledger(2, memo="cafe shop", **base),
+                ledger(3, memo="", **base),
+            ),
+            (
+                "payee",
+                ledger(1, payee="Café Ñandú", **base),
+                ledger(2, payee="cafe nandu", **base),
+                ledger(3, payee="", **base),
+            ),
+            (
+                "category",
+                ledger(1, category_id=7, **base),
+                ledger(2, category_id=7, **base),
+                ledger(3, category_id=8, **base),
+            ),
+            (
+                "payment",
+                ledger(1, payment="Card", **base),
+                ledger(2, payment="card", **base),
+                ledger(3, payment="Cash", **base),
+            ),
+            (
+                "tags",
+                ledger(1, tags="work, travel", **base),
+                ledger(2, tags="travel work", **base),
+                ledger(3, tags="work", **base),
+            ),
+            (
+                "number",
+                ledger(1, number="INV-001", **base),
+                ledger(2, number="inv 001", **base),
+                ledger(3, number="INV-002", **base),
+            ),
+        ]
+        for field, target, matching, other in cases:
+            with self.subTest(field=field):
+                target.id = 1
+                matching.id = 2
+                other.id = 3
+                options = OneToOneOptions(match_fields=(field,))
+                self.assertEqual(
+                    one_to_one_match_ids(
+                        [target, matching, other], 1, options=options
+                    ),
+                    [2],
+                )
+
+    def test_blank_text_fields_do_not_match_each_other(self) -> None:
+        rows = [
+            ledger(1, -500, "2026-02-14", payee="", memo=""),
+            ledger(2, -500, "2026-02-14", payee="", memo=""),
+        ]
+        options = OneToOneOptions(match_fields=("memo", "payee"))
+        self.assertEqual(
+            one_to_one_match_ids(rows, 1, options=options), []
+        )
+
+    def test_combined_options_filter_every_criterion(self) -> None:
+        target = ledger(
+            1, -100, "2026-02-14", payee="Shop", memo="Coffee",
+            category_id=7, payment="Card", tags="a b", number="N 1",
+        )
+        rows = [
+            target,
+            ledger(
+                2, -100, "2026-02-14", payee="Shop", memo="Coffee",
+                category_id=7, payment="Card", tags="b a", number="n-1",
+            ),
+            ledger(
+                3, 100, "2026-02-14", payee="Shop", memo="Coffee",
+                category_id=7, payment="Card", tags="a b", number="N 1",
+            ),
+            ledger(
+                4, -100, "2026-02-14", payee="Shop", memo="Coffee",
+                category_id=7, payment="Card", tags="a b", number="N 1",
+                voided=True,
+            ),
+            ledger(
+                5, -100, "2026-02-20", payee="Shop", memo="Coffee",
+                category_id=7, payment="Card", tags="a b", number="N 1",
+            ),
+            ledger(
+                6, -100, "2026-02-14", payee="Shop", memo="Tea",
+                category_id=7, payment="Card", tags="a b", number="N 1",
+            ),
+        ]
+        options = OneToOneOptions(
+            window_days=5,
+            include_voided=False,
+            require_same_sign=True,
+            match_fields=("memo", "payee", "category", "payment", "tags", "number"),
+        )
+        self.assertEqual(
+            one_to_one_match_ids(rows, 1, options=options), [2]
+        )
 
 
 class StatementMatchTests(unittest.TestCase):

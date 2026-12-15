@@ -33,6 +33,7 @@ from contapy.models import (
     TransactionRow,
 )
 from contapy.money import money
+from contapy.statement_match import OneToOneOptions
 from contapy.theme import C
 from contapy.widgets.dialogs import BulkEditDialog, DateRangeDialog
 from contapy.widgets.ledger import (
@@ -48,6 +49,7 @@ from contapy.widgets.ledger import (
     LedgerActionHistoryDialog,
     LedgerModel,
     LedgerWindow,
+    OneToOneOptionsDialog,
     ProbableDuplicatesDialog,
     category_text_color,
     date_bounds,
@@ -1691,6 +1693,125 @@ class LedgerHintTests(unittest.TestCase):
         self.window._select_ids([by_amount[-1_000.0]])
         self.window._refresh_matching_highlight()
         self.assertTrue(self.window.match_filter_btn.isHidden())
+
+    def test_exact_match_options_dialog_loads_and_returns_options(self) -> None:
+        stored = OneToOneOptions(
+            window_days=12,
+            include_voided=False,
+            require_same_sign=True,
+            match_fields=("memo", "tags"),
+        )
+        dialog = OneToOneOptionsDialog(stored)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertFalse(dialog.include_voided_check.isChecked())
+        self.assertTrue(dialog.same_sign_check.isChecked())
+        self.assertEqual(dialog.days_spin.value(), 12)
+        self.assertTrue(dialog.field_checks["memo"].isChecked())
+        self.assertFalse(dialog.field_checks["payee"].isChecked())
+        self.assertTrue(dialog.field_checks["tags"].isChecked())
+
+        dialog.include_voided_check.setChecked(True)
+        dialog.days_spin.setValue(20)
+        dialog.field_checks["payee"].setChecked(True)
+        self.assertEqual(
+            dialog.options(),
+            OneToOneOptions(
+                window_days=20,
+                include_voided=True,
+                require_same_sign=True,
+                match_fields=("memo", "payee", "tags"),
+            ),
+        )
+
+    def test_exact_match_options_persist_apply_and_update_hint(self) -> None:
+        today = date.today().isoformat()
+        target_id = next(
+            row.id
+            for row in self.store.ledger_rows(self.window.account_id)
+            if row.amount == -1_000
+        )
+        opposite_id = self.store.add_transaction(
+            TransactionDraft(
+                date=today,
+                account_id=self.window.account_id,
+                payee="Test",
+                category_id=None,
+                amount=1_000,
+            )
+        )
+        live_id = self.store.add_transaction(
+            TransactionDraft(
+                date=today,
+                account_id=self.window.account_id,
+                payee="Test",
+                category_id=None,
+                amount=-1_000,
+            )
+        )
+        voided_id = self.store.add_transaction(
+            TransactionDraft(
+                date=today,
+                account_id=self.window.account_id,
+                payee="Test",
+                category_id=None,
+                amount=-1_000,
+                voided=True,
+            )
+        )
+        self.window.reload()
+        self.window._select_ids([target_id])
+        self.window._refresh_matching_highlight()
+        self.assertEqual(
+            self.window._matching_ids,
+            {opposite_id, live_id, voided_id},
+        )
+
+        options = OneToOneOptions(
+            window_days=10,
+            include_voided=False,
+            require_same_sign=True,
+            match_fields=("payee",),
+        )
+        before_rows = [
+            (row.id, row.amount, row.voided, row.cleared, row.reconciled)
+            for row in self.store.ledger_rows(self.window.account_id)
+        ]
+        self.assertEqual(
+            self.window.act_match_options.text(), "Exact match options…"
+        )
+        with mock.patch(
+            "contapy.widgets.ledger.OneToOneOptionsDialog"
+        ) as dialog_cls:
+            dialog_cls.return_value.exec.return_value = (
+                QDialog.DialogCode.Accepted
+            )
+            dialog_cls.return_value.options.return_value = options
+            self.window.configure_one_to_one_options()
+
+        self.assertEqual(self.window._one_to_one_options, options)
+        self.assertEqual(self.window._matching_ids, {live_id})
+        hint = self.window.keyboard_hint.text()
+        self.assertIn("±10 days", hint)
+        self.assertIn("no voided", hint)
+        self.assertIn("same sign", hint)
+        self.assertIn("payee match", hint)
+        self.assertIn("read-only", hint)
+        saved = self.store.get_setting("ledger_match_options", "")
+        self.assertIn('"window_days": 10', saved)
+        self.assertIn('"require_same_sign": true', saved)
+        after_rows = [
+            (row.id, row.amount, row.voided, row.cleared, row.reconciled)
+            for row in self.store.ledger_rows(self.window.account_id)
+        ]
+        self.assertEqual(before_rows, after_rows)
+
+        reopened = LedgerWindow(self.store, self.window.account_id)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened._one_to_one_options, options)
+        reopened._select_ids([target_id])
+        reopened._refresh_matching_highlight()
+        self.assertEqual(reopened._matching_ids, {live_id})
 
     def test_selecting_one_row_highlights_matching_subsets_read_only(
         self,
