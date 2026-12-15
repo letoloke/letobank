@@ -80,6 +80,24 @@ class MercadoPagoTransformTests(unittest.TestCase):
         self.assertEqual(rows[4]["Importe"], "48.00")
         self.assertTrue(all(row["Status"] == "" for row in rows))
 
+    def test_pending_description_keeps_pending_status(self) -> None:
+        text = """
+Fecha: 28 octubre 2026
+Número de cuenta: 503341066
+
+Movimientos
+
+01/10    Compra en MERCADO PAGO En proceso       $ 10.00
+02/10    Compra en MERCADO PAGO                   $ 20.00
+
+Subtotal - $ 30.00
+"""
+        year, reference_month = _statement_year(text, "statement.pdf")
+        rows, skipped = _transactions(text, year, reference_month)
+        self.assertEqual(skipped, 0)
+        self.assertEqual(rows[0]["Status"], "En proceso")
+        self.assertEqual(rows[1]["Status"], "")
+
     def test_dates_roll_december_into_the_previous_year(self) -> None:
         text = """
 Fecha: 28 enero 2027

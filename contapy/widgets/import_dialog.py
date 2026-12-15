@@ -30,6 +30,7 @@ from ..csv_io import (
     parse_amount,
     parse_date,
     read_csv_plan,
+    status_is_pending,
     statuses_from_row,
 )
 from ..dates import format_date
@@ -106,6 +107,8 @@ class CsvImportDialog(QDialog):
         self._skipped_count = 0
         self._duplicate_count = 0
         self._duplicate_rows: set[int] = set()
+        self._pending_count = 0
+        self._pending_rows: set[int] = set()
         self._valid_rows: set[int] = set()
         self._updating_preview = False
         self._sort_column = -1
@@ -253,12 +256,12 @@ class CsvImportDialog(QDialog):
         self.memo_payee.toggled.connect(self._refresh_preview)
         options.addWidget(self.memo_payee)
         options.addSpacing(12)
-        duplicate_hint = QLabel("Duplicates start unchecked")
+        duplicate_hint = QLabel("Duplicates and pending start unchecked")
         duplicate_hint.setFont(font(11, 400))
         duplicate_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
         duplicate_hint.setToolTip(
-            "Rows that match an existing transaction are unchecked. Tick them "
-            "to import them anyway."
+            "Rows that match an existing transaction or are pending start "
+            "unchecked. Tick them to import them anyway."
         )
         options.addWidget(duplicate_hint)
         options.addStretch(1)
@@ -313,7 +316,7 @@ class CsvImportDialog(QDialog):
             ["Import", "Date", "Payee", "Memo", "Amount", "Category", "Status"]
         )
         self.preview.horizontalHeaderItem(0).setToolTip(
-            "Tick the rows you want to import. Duplicates start unchecked."
+            "Tick the rows you want to import. Duplicates and pending rows start unchecked."
         )
         self.preview.verticalHeader().setVisible(False)
         self.preview.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -528,9 +531,10 @@ class CsvImportDialog(QDialog):
         )
         accounts_by_id = {account.id: account for account in self.accounts}
         preview_rows: list[
-            tuple[int, str, str, str, float, str, bool, str]
+            tuple[int, str, str, str, float, str, bool, str, bool]
         ] = []
         duplicate_rows: set[int] = set()
+        pending_rows: set[int] = set()
         skipped = 0
         for index, row in enumerate(self.plan.rows):
             parsed = self._preview_row(row)
@@ -578,6 +582,7 @@ class CsvImportDialog(QDialog):
                                 is_duplicate = True
                                 break
             status_text = self._preview_status(row)
+            is_pending = status_is_pending(status_text)
             if (
                 not is_duplicate
                 and self.credit_card_statement
@@ -592,6 +597,8 @@ class CsvImportDialog(QDialog):
                     status_text = "Transfer match"
             if is_duplicate:
                 duplicate_rows.add(index)
+            if is_pending:
+                pending_rows.add(index)
             preview_rows.append(
                 (
                     index,
@@ -602,6 +609,7 @@ class CsvImportDialog(QDialog):
                     category,
                     is_duplicate,
                     status_text,
+                    is_pending,
                 )
             )
 
@@ -609,6 +617,8 @@ class CsvImportDialog(QDialog):
         self._skipped_count = skipped
         self._duplicate_count = len(duplicate_rows)
         self._duplicate_rows = duplicate_rows
+        self._pending_count = len(pending_rows)
+        self._pending_rows = pending_rows
         self._valid_rows = {row[0] for row in preview_rows}
 
         tint = QColor(C.ORANGE)
@@ -628,6 +638,7 @@ class CsvImportDialog(QDialog):
                 category,
                 is_duplicate,
                 status_text,
+                is_pending,
             ) in preview_rows:
                 row_index = self.preview.rowCount()
                 self.preview.insertRow(row_index)
@@ -639,16 +650,20 @@ class CsvImportDialog(QDialog):
                 )
                 check.setCheckState(
                     Qt.CheckState.Unchecked
-                    if is_duplicate
+                    if is_duplicate or is_pending
                     else Qt.CheckState.Checked
                 )
                 check.setData(Qt.ItemDataRole.UserRole, plan_index)
                 check.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                check.setToolTip(
-                    "Duplicate — tick to import it anyway."
-                    if is_duplicate
-                    else "Tick to import this row."
-                )
+                if is_duplicate and is_pending:
+                    check_tip = "Duplicate and pending — tick to import it anyway."
+                elif is_duplicate:
+                    check_tip = "Duplicate — tick to import it anyway."
+                elif is_pending:
+                    check_tip = "Pending / in process — tick to import it anyway."
+                else:
+                    check_tip = "Tick to import this row."
+                check.setToolTip(check_tip)
                 self.preview.setItem(row_index, 0, check)
 
                 status = status_text or ("Duplicate" if is_duplicate else "")
@@ -684,11 +699,11 @@ class CsvImportDialog(QDialog):
                                 if status_text:
                                     tooltip = f"{status_text} · {tooltip}"
                             item.setToolTip(tooltip)
-                        elif status.casefold() == "en proceso":
+                        elif is_pending:
                             item.setForeground(QColor(C.ORANGE))
                             item.setToolTip(
-                                "Banamex pending transaction; it will be "
-                                "imported with a Remind flag."
+                                "Pending / in process — starts unchecked; "
+                                "when ticked it imports with a Remind flag."
                             )
                     if is_duplicate:
                         item.setBackground(duplicate_background)
@@ -810,6 +825,7 @@ class CsvImportDialog(QDialog):
         checked = self._checked_rows()
         selected = len(checked)
         unchecked_duplicates = len(self._duplicate_rows - checked)
+        unchecked_pending = len(self._pending_rows - checked)
         has_required = not self.plan.missing_required
         self.import_button.setEnabled(
             has_required and selected > 0 and bool(self.accounts)
@@ -822,10 +838,19 @@ class CsvImportDialog(QDialog):
             self.status_label.setText("Map both Date and Amount to continue.")
             self.status_label.setStyleSheet(f"color:{C.ORANGE};")
             return
-        if selected == 0 and unchecked_duplicates:
+        if selected == 0 and (unchecked_duplicates or unchecked_pending):
+            parts: list[str] = []
+            if unchecked_duplicates:
+                parts.append(
+                    f"{unchecked_duplicates} duplicate(s) not selected"
+                )
+            if unchecked_pending:
+                parts.append(
+                    f"{unchecked_pending} pending row(s) not selected"
+                )
             self.status_label.setText(
                 f"0 of {self._valid_count} row(s) selected · "
-                f"{unchecked_duplicates} duplicate(s) not selected"
+                + " · ".join(parts)
             )
             self.status_label.setStyleSheet(f"color:{C.ORANGE};")
             return
@@ -840,16 +865,36 @@ class CsvImportDialog(QDialog):
             if self._skipped_count
             else ""
         )
+        not_selected_parts: list[str] = []
         if unchecked_duplicates:
+            not_selected_parts.append(
+                f"{unchecked_duplicates} duplicate(s) not selected"
+            )
+        if unchecked_pending:
+            not_selected_parts.append(
+                f"{unchecked_pending} pending row(s) not selected"
+            )
+        if not_selected_parts:
             text = (
                 f"{selected} of {self._valid_count} row(s) selected · "
-                f"{unchecked_duplicates} duplicate(s) not selected{suffix}"
+                + " · ".join(not_selected_parts)
+                + suffix
             )
             self.status_label.setStyleSheet(f"color:{C.ORANGE};")
-        elif self._duplicate_count:
+        elif self._duplicate_count or self._pending_count:
+            included_parts: list[str] = []
+            if self._duplicate_count:
+                included_parts.append(
+                    f"{self._duplicate_count} duplicate(s) included"
+                )
+            if self._pending_count:
+                included_parts.append(
+                    f"{self._pending_count} pending row(s) included"
+                )
             text = (
                 f"{selected} of {self._valid_count} row(s) selected · "
-                f"{self._duplicate_count} duplicate(s) included{suffix}"
+                + " · ".join(included_parts)
+                + suffix
             )
             self.status_label.setStyleSheet(f"color:{C.ORANGE};")
         elif selected == self._valid_count:

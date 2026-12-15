@@ -167,7 +167,7 @@ def _transactions(
                 "Importe": f"{amount:.2f}",
                 "Categoría": "",
                 "Etiquetas": "",
-                "Status": "Remind" if pending else "",
+                "Status": "En proceso" if pending else "",
             }
         )
     return output, skipped

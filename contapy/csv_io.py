@@ -362,6 +362,14 @@ def parse_bool(value: str, default: bool = False) -> bool:
     return default
 
 
+def status_is_pending(value: str) -> bool:
+    """Whether a status label means a pending / in-process transaction."""
+    status = normalize(value)
+    if not status:
+        return False
+    return "proceso" in status or "pending" in status or "in process" in status
+
+
 def statuses_from_row(
     plan: CsvPlan, row: dict[str, str]
 ) -> tuple[bool, bool, bool, bool, bool]:
@@ -372,7 +380,7 @@ def statuses_from_row(
             return True, False, False, False, True
         if "reconcil" in status:
             return True, True, False, False, False
-        if "proceso" in status or "pending" in status:
+        if status_is_pending(status):
             return True, False, True, False, False
         if "remind" in status or "record" in status:
             return True, False, True, False, False

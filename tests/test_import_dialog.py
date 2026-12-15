@@ -401,8 +401,46 @@ class ImportDialogTests(unittest.TestCase):
 
         self.assertEqual(dialog.preview.item(0, 6).text(), "En proceso")
         self.assertEqual(dialog.preview.item(1, 6).text(), "")
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertEqual(
+            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Checked
+        )
+        self.assertIn(
+            "1 pending row(s) not selected", dialog.status_label.text()
+        )
         self.assertIn(
             "Remind flag", dialog.preview.item(0, 6).toolTip()
+        )
+        dialog.preview.item(0, 0).setCheckState(Qt.CheckState.Checked)
+        self.assertIn(
+            "1 pending row(s) included", dialog.status_label.text()
+        )
+        self.assertEqual(dialog.skip_row_indexes(), set())
+        dialog.deleteLater()
+
+    def test_pending_and_in_process_statuses_start_unchecked(self) -> None:
+        path = self.folder / "pending-variants.csv"
+        path.write_text(
+            "Date,Amount,Memo,Status\n"
+            "2031-04-01,-10,Pending payment,Pending\n"
+            "2031-04-02,-20,Processing payment,In process\n"
+            "2031-04-03,-30,Settled payment,\n",
+            encoding="utf-8",
+        )
+        dialog = self.dialog(path)
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertEqual(
+            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertEqual(
+            dialog.preview.item(2, 0).checkState(), Qt.CheckState.Checked
+        )
+        self.assertIn(
+            "2 pending row(s) not selected", dialog.status_label.text()
         )
         dialog.deleteLater()
 
