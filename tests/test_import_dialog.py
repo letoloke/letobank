@@ -55,6 +55,21 @@ class ImportDialogTests(unittest.TestCase):
             self.account.id,
         )
 
+    def test_target_account_banner_shows_account_and_kind(self) -> None:
+        account_id = self.store.add_account("Card", "Credit card", 0)
+        target = self.write_csv("banner.csv", ["2031-01-01,10,Shop,Coffee"])
+        dialog = CsvImportDialog(
+            self.store,
+            self.store.accounts(),
+            target,
+            account_id,
+        )
+        self.assertEqual(dialog.account_label.text(), "IMPORTING INTO ACCOUNT")
+        self.assertEqual(dialog.account_combo.currentText(), "Card")
+        self.assertEqual(dialog.account_kind_label.text(), "· Credit card")
+        self.assertGreaterEqual(dialog.account_combo.minimumHeight(), 38)
+        dialog.deleteLater()
+
     def test_multiple_documents_use_the_supplied_heading(self) -> None:
         from contapy.csv_io import combine_csv_documents
 

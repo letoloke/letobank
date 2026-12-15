@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -35,7 +36,7 @@ from ..dates import format_date
 from ..db import DataStore, import_amount_key, import_fingerprint
 from ..models import Account
 from ..money import money
-from ..theme import C, font
+from ..theme import C, font, radius
 
 
 class _SortItem(QTableWidgetItem):
@@ -136,6 +137,66 @@ class CsvImportDialog(QDialog):
             source_label.setWordWrap(True)
             root.addWidget(source_label)
 
+        self.account_banner = QFrame()
+        self.account_banner.setObjectName("importAccountBanner")
+        self.account_banner.setStyleSheet(
+            f"""
+            QFrame#importAccountBanner {{
+                background: {C.PANEL_RAISED};
+                border: 2px solid {C.ACCENT};
+                border-radius: {radius(6)};
+            }}
+            QLabel#importAccountCaption {{
+                color: {C.ACCENT};
+                background: transparent;
+            }}
+            QLabel#importAccountHelp {{
+                color: {C.MUTED};
+                background: transparent;
+            }}
+            QComboBox {{
+                background: {C.INPUT_BG};
+                color: {C.TEXT};
+                border: 1px solid {C.INPUT_BORDER};
+                border-radius: {radius(4)};
+                padding: 6px 10px;
+            }}
+            """
+        )
+        account_layout = QVBoxLayout(self.account_banner)
+        account_layout.setContentsMargins(14, 10, 14, 10)
+        account_layout.setSpacing(5)
+        account_row = QHBoxLayout()
+        account_row.setSpacing(10)
+        self.account_label = QLabel("IMPORTING INTO ACCOUNT")
+        self.account_label.setObjectName("importAccountCaption")
+        self.account_label.setFont(font(11, 700))
+        account_row.addWidget(self.account_label)
+        self.account_combo = QComboBox()
+        self.account_combo.setMinimumWidth(300)
+        self.account_combo.setMinimumHeight(38)
+        self.account_combo.setFont(font(14, 600))
+        for account in accounts:
+            self.account_combo.addItem(account.name, account.id)
+        if default_account_id is not None:
+            index = self.account_combo.findData(default_account_id)
+            if index >= 0:
+                self.account_combo.setCurrentIndex(index)
+        account_row.addWidget(self.account_combo)
+        self.account_kind_label = QLabel("")
+        self.account_kind_label.setFont(font(12, 600))
+        self.account_kind_label.setStyleSheet(f"color:{C.MUTED};")
+        account_row.addWidget(self.account_kind_label)
+        account_row.addStretch(1)
+        account_layout.addLayout(account_row)
+        self.account_help = QLabel()
+        self.account_help.setObjectName("importAccountHelp")
+        self.account_help.setWordWrap(True)
+        self.account_help.setFont(font(11, 400))
+        account_layout.addWidget(self.account_help)
+        root.addWidget(self.account_banner)
+        self.account_combo.currentIndexChanged.connect(self._account_changed)
+
         mapping_title = QHBoxLayout()
         title = QLabel("Header mapping")
         title.setFont(font(12, 600))
@@ -187,19 +248,6 @@ class CsvImportDialog(QDialog):
 
         options = QHBoxLayout()
         options.setSpacing(8)
-        self.account_label = self._label("Import into account")
-        options.addWidget(self.account_label)
-        self.account_combo = QComboBox()
-        self.account_combo.setMinimumWidth(220)
-        for account in accounts:
-            self.account_combo.addItem(account.name, account.id)
-        if default_account_id is not None:
-            index = self.account_combo.findData(default_account_id)
-            if index >= 0:
-                self.account_combo.setCurrentIndex(index)
-        self.account_combo.currentIndexChanged.connect(self._refresh_preview)
-        options.addWidget(self.account_combo)
-        options.addSpacing(12)
         self.memo_payee = QCheckBox("Use Memo as payee when Beneficiario/Payee is empty")
         self.memo_payee.setChecked(False)
         self.memo_payee.toggled.connect(self._refresh_preview)
@@ -233,12 +281,6 @@ class CsvImportDialog(QDialog):
         rules_row.addWidget(rules_hint)
         rules_row.addStretch(1)
         root.addLayout(rules_row)
-
-        self.account_help = QLabel()
-        self.account_help.setWordWrap(True)
-        self.account_help.setFont(font(11, 400))
-        self.account_help.setStyleSheet(f"color:{C.MUTED_DARK};")
-        root.addWidget(self.account_help)
 
         preview_title = QHBoxLayout()
         preview_label = QLabel("Preview")
@@ -371,15 +413,30 @@ class CsvImportDialog(QDialog):
                 "Auto-detected mapping. It will be saved for these columns when you import."
             )
 
+    def _update_account_kind(self) -> None:
+        account_id = self.account_combo.currentData()
+        account = next(
+            (item for item in self.accounts if item.id == account_id),
+            None,
+        )
+        self.account_kind_label.setText(
+            f"· {account.kind}" if account is not None else ""
+        )
+
+    def _account_changed(self, *_args) -> None:
+        self._update_account_kind()
+        self._refresh_preview()
+
     def _update_account_help(self) -> None:
+        self._update_account_kind()
         if self.plan.has("account"):
-            self.account_label.setText("Fallback account")
+            self.account_label.setText("FALLBACK ACCOUNT")
             self.account_help.setText(
                 "The file contains account names; those accounts are used per row, "
                 "with the selected account as a fallback."
             )
         else:
-            self.account_label.setText("Import into account")
+            self.account_label.setText("IMPORTING INTO ACCOUNT")
             self.account_help.setText(
                 "This file has no Account/Cuenta column, so every row will be "
                 "imported into the selected account."
