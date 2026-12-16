@@ -1391,6 +1391,7 @@ class TransactionDialog(QDialog):
             if self.status_buttons["cleared"].isChecked():
                 self._cleared = True
                 self._reconciled = False
+                self._voided = False
             else:
                 self._cleared = False
                 self._reconciled = False
@@ -1398,6 +1399,7 @@ class TransactionDialog(QDialog):
             if self.status_buttons["reconciled"].isChecked():
                 self._cleared = True
                 self._reconciled = True
+                self._voided = False
             else:
                 self._reconciled = False
                 self._cleared = False
@@ -1405,6 +1407,9 @@ class TransactionDialog(QDialog):
             self._remind = self.status_buttons["remind"].isChecked()
         elif key == "voided":
             self._voided = self.status_buttons["voided"].isChecked()
+            if self._voided:
+                self._cleared = False
+                self._reconciled = False
         self._sync_status_buttons()
 
     def _shortcut_status(self, key: str) -> None:
@@ -1412,15 +1417,18 @@ class TransactionDialog(QDialog):
             self._cleared = self._reconciled = self._remind = self._flagged = False
             self._voided = False
         elif key == "cleared":
-            self._cleared, self._reconciled = True, False
+            self._cleared, self._reconciled, self._voided = True, False, False
         elif key == "reconciled":
-            self._cleared, self._reconciled = True, True
+            self._cleared, self._reconciled, self._voided = True, True, False
         elif key == "remind":
             self._remind = not self._remind
         elif key == "flagged":
             self._flagged = not self._flagged
         elif key == "voided":
             self._voided = not self._voided
+            if self._voided:
+                self._cleared = False
+                self._reconciled = False
         self._sync_status_buttons()
 
     def _sync_status_buttons(self) -> None:
@@ -1435,8 +1443,8 @@ class TransactionDialog(QDialog):
                 or self._voided
             ),
             "flagged": self._flagged,
-            "cleared": self._cleared and not self._reconciled,
-            "reconciled": self._reconciled,
+            "cleared": self._cleared and not self._reconciled and not self._voided,
+            "reconciled": self._reconciled and not self._voided,
             "remind": self._remind,
             "voided": self._voided,
         }
@@ -1561,11 +1569,16 @@ class TransactionDialog(QDialog):
             self.category_combo.setCurrentIndex(category_index)
         self.memo_edit.setText(draft.memo)
 
-        self._cleared = draft.reconciled or draft.cleared
-        self._reconciled = draft.reconciled
+        if draft.voided:
+            self._cleared = False
+            self._reconciled = False
+            self._voided = True
+        else:
+            self._cleared = draft.reconciled or draft.cleared
+            self._reconciled = draft.reconciled
+            self._voided = False
         self._remind = draft.remind
         self._flagged = draft.flagged
-        self._voided = draft.voided
         self._sync_status_buttons()
         self._normalize_amount_sign()
         self._loading = False

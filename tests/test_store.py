@@ -613,6 +613,154 @@ class StoreTests(unittest.TestCase):
         )
         self.assertFalse(duplicate_memos_match("UBER", "UBER TRIP"))
 
+    def test_void_and_reconciled_flags_are_exclusive(self) -> None:
+        account_id = self.store.add_account("Status bank", "Bank", 0)
+        tx_id = self.store.add_transaction(
+            TransactionDraft(
+                date="2026-12-16",
+                account_id=account_id,
+                payee="Status test",
+                category_id=None,
+                amount=-10,
+            )
+        )
+
+        self.store.update_transaction_flags(
+            [tx_id], cleared=True, reconciled=True
+        )
+        row = self.store.transaction(tx_id)
+        assert row is not None
+        self.assertTrue(row.cleared)
+        self.assertTrue(row.reconciled)
+        self.assertFalse(row.voided)
+
+        self.store.update_transaction_flags([tx_id], voided=True)
+        row = self.store.transaction(tx_id)
+        assert row is not None
+        self.assertTrue(row.voided)
+        self.assertFalse(row.cleared)
+        self.assertFalse(row.reconciled)
+
+        self.store.update_transaction_flags(
+            [tx_id], cleared=True, reconciled=True
+        )
+        row = self.store.transaction(tx_id)
+        assert row is not None
+        self.assertTrue(row.cleared)
+        self.assertTrue(row.reconciled)
+        self.assertFalse(row.voided)
+
+        self.store.update_transaction_flags([tx_id], voided=True)
+        self.store.update_transaction_flags([tx_id], cleared=True)
+        row = self.store.transaction(tx_id)
+        assert row is not None
+        self.assertTrue(row.cleared)
+        self.assertFalse(row.reconciled)
+        self.assertFalse(row.voided)
+
+    def test_add_and_update_sanitize_void_status(self) -> None:
+        account_id = self.store.add_account("Sanitize bank", "Bank", 0)
+        tx_id = self.store.add_transaction(
+            TransactionDraft(
+                date="2026-12-16",
+                account_id=account_id,
+                payee="Sanitize",
+                category_id=None,
+                amount=-10,
+                cleared=True,
+                reconciled=True,
+                voided=True,
+            )
+        )
+        row = self.store.transaction(tx_id)
+        assert row is not None
+        self.assertTrue(row.voided)
+        self.assertFalse(row.cleared)
+        self.assertFalse(row.reconciled)
+
+        self.store.update_transaction(
+            tx_id,
+            TransactionDraft(
+                date=row.date,
+                account_id=row.account_id,
+                payee=row.payee,
+                category_id=None,
+                amount=row.amount,
+                cleared=True,
+                reconciled=True,
+                voided=False,
+            ),
+        )
+        row = self.store.transaction(tx_id)
+        assert row is not None
+        self.assertTrue(row.cleared)
+        self.assertTrue(row.reconciled)
+        self.assertFalse(row.voided)
+
+        self.store.update_transaction(
+            tx_id,
+            TransactionDraft(
+                date=row.date,
+                account_id=row.account_id,
+                payee=row.payee,
+                category_id=None,
+                amount=row.amount,
+                cleared=True,
+                reconciled=True,
+                voided=True,
+            ),
+        )
+        row = self.store.transaction(tx_id)
+        assert row is not None
+        self.assertTrue(row.voided)
+        self.assertFalse(row.cleared)
+        self.assertFalse(row.reconciled)
+
+    def test_import_sanitizes_void_against_reconciled_columns(self) -> None:
+        account_id = self.store.add_account("Import status bank", "Bank", 0)
+        csv_path = Path(self.tmp.name) / "status-import.csv"
+        csv_path.write_text(
+            "date,amount,payee,memo,cleared,reconciled,voided\n"
+            "2026-12-16,-10,Shop,Voided import,yes,yes,yes\n",
+            encoding="utf-8",
+        )
+        self.store.import_csv(csv_path, account_id=account_id, apply_rules=False)
+        row = next(
+            row
+            for row in self.store.ledger_rows(account_id)
+            if row.memo == "Voided import"
+        )
+        self.assertTrue(row.voided)
+        self.assertFalse(row.cleared)
+        self.assertFalse(row.reconciled)
+
+    def test_existing_dirty_void_flags_are_cleaned_on_open(self) -> None:
+        account_id = self.store.add_account("Dirty status bank", "Bank", 0)
+        tx_id = self.store.add_transaction(
+            TransactionDraft(
+                date="2026-12-16",
+                account_id=account_id,
+                payee="Dirty",
+                category_id=None,
+                amount=-10,
+            )
+        )
+        self.store.conn.execute(
+            "UPDATE transactions SET voided=1, cleared=1, reconciled=1 "
+            "WHERE id=?",
+            (tx_id,),
+        )
+        self.store.conn.commit()
+        self.store.close()
+
+        self.store = DataStore(self.path)
+        self.addCleanup(self.store.close)
+        row = self.store.transaction(tx_id)
+        assert row is not None
+        self.assertTrue(row.voided)
+        self.assertFalse(row.cleared)
+        self.assertFalse(row.reconciled)
+
     def test_metadata_and_transfer_pair(self) -> None:
         account = self.account("Banamex")
         destination = self.account("eCash")

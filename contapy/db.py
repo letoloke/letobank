@@ -587,6 +587,17 @@ def _budget_period(anchor: date, start_day: int) -> tuple[date, date]:
     return start, next_start - timedelta(days=1)
 
 
+def normalize_status_flags(
+    cleared: bool, reconciled: bool, voided: bool
+) -> tuple[bool, bool, bool]:
+    """Keep voided exclusive from cleared and reconciled states."""
+    if voided:
+        return False, False, True
+    if reconciled:
+        cleared = True
+    return bool(cleared), bool(reconciled), False
+
+
 def import_amount_key(
     account_id: int, amount: float, memo: str, payee: str
 ) -> ImportAmountKey:
@@ -679,6 +690,7 @@ class DataStore:
             self._migrate()
             self._refresh_transfer_tags()
             self._migrate_source_tags_to_column()
+            self._normalize_void_statuses()
             self._reconcile_loan_transactions()
             self.conn.commit()
             if seed:
@@ -876,6 +888,13 @@ class DataStore:
             changed = True
         if changed:
             self.conn.commit()
+
+    def _normalize_void_statuses(self) -> None:
+        """Voided rows cannot also be cleared or reconciled."""
+        self.conn.execute(
+            "UPDATE transactions SET cleared=0, reconciled=0 "
+            "WHERE voided=1 AND (cleared<>0 OR reconciled<>0)"
+        )
 
     # ---------------------------------------------------------------- basics
     def close(self) -> None:
@@ -3549,7 +3568,9 @@ class DataStore:
             draft = self.apply_rules(draft)
         tags = draft.tags.strip()
         source_value = source.strip() or draft.source.strip()
-        cleared = draft.reconciled or draft.cleared
+        cleared, reconciled, voided = normalize_status_flags(
+            draft.cleared, draft.reconciled, draft.voided
+        )
         cur = self.conn.execute(
             "INSERT INTO transactions(account_id, date, payee, category_id, amount, memo, "
             "cleared, reconciled, remind, flagged, voided, payment, number, tags, "
@@ -3563,10 +3584,10 @@ class DataStore:
                 float(draft.amount),
                 draft.memo.strip(),
                 1 if cleared else 0,
-                1 if draft.reconciled else 0,
+                1 if reconciled else 0,
                 1 if draft.remind else 0,
                 1 if draft.flagged else 0,
-                1 if draft.voided else 0,
+                1 if voided else 0,
                 draft.payment.strip(),
                 draft.number.strip(),
                 (with_transfer_tag(tags) if draft.transfer_id else tags),
@@ -3605,7 +3626,9 @@ class DataStore:
 
     def _insert_transfer(self, draft: TransactionDraft, to_account_id: int, group: str) -> None:
         amount = abs(float(draft.amount))
-        cleared = draft.reconciled or draft.cleared
+        cleared, reconciled, voided = normalize_status_flags(
+            draft.cleared, draft.reconciled, draft.voided
+        )
         payee = draft.payee.strip() or "Transfer"
         for account_id, signed_amount in (
             (draft.account_id, -amount),
@@ -3624,10 +3647,10 @@ class DataStore:
                     signed_amount,
                     draft.memo.strip(),
                     1 if cleared else 0,
-                    1 if draft.reconciled else 0,
+                    1 if reconciled else 0,
                     1 if draft.remind else 0,
                     1 if draft.flagged else 0,
-                    1 if draft.voided else 0,
+                    1 if voided else 0,
                     draft.payment.strip(),
                     draft.number.strip(),
                     with_transfer_tag(draft.tags.strip()),
@@ -3644,7 +3667,9 @@ class DataStore:
         ]
 
     def update_transaction(self, transaction_id: int, draft: TransactionDraft) -> None:
-        cleared = draft.reconciled or draft.cleared
+        cleared, reconciled, voided = normalize_status_flags(
+            draft.cleared, draft.reconciled, draft.voided
+        )
         tags = draft.tags.strip()
         self.conn.execute(
             "UPDATE transactions SET account_id=?, date=?, payee=?, category_id=?, amount=?, "
@@ -3658,10 +3683,10 @@ class DataStore:
                 float(draft.amount),
                 draft.memo.strip(),
                 1 if cleared else 0,
-                1 if draft.reconciled else 0,
+                1 if reconciled else 0,
                 1 if draft.remind else 0,
                 1 if draft.flagged else 0,
-                1 if draft.voided else 0,
+                1 if voided else 0,
                 draft.payment.strip(),
                 draft.number.strip(),
                 tags,
@@ -3825,30 +3850,34 @@ class DataStore:
     ) -> None:
         if not transaction_ids:
             return
-        assignments: list[str] = []
-        params: list = []
-        if reconciled is not None:
-            assignments.append("reconciled=?")
-            params.append(1 if reconciled else 0)
-            if reconciled:
-                assignments.append("cleared=1")
-        if cleared is not None:
-            assignments.append("cleared=?")
-            params.append(1 if cleared else 0)
-            if not cleared:
-                assignments.append("reconciled=0")
+        updates: dict[str, int] = {}
+        if voided is True:
+            updates["voided"] = 1
+            updates["cleared"] = 0
+            updates["reconciled"] = 0
+        else:
+            if reconciled is not None:
+                updates["reconciled"] = 1 if reconciled else 0
+                if reconciled:
+                    updates["cleared"] = 1
+            if cleared is not None:
+                updates["cleared"] = 1 if cleared else 0
+                if not cleared:
+                    updates["reconciled"] = 0
+            if voided is not None:
+                updates["voided"] = 1 if voided else 0
+            if reconciled is True or cleared is True:
+                updates["voided"] = 0
         if remind is not None:
-            assignments.append("remind=?")
-            params.append(1 if remind else 0)
+            updates["remind"] = 1 if remind else 0
         if flagged is not None:
-            assignments.append("flagged=?")
-            params.append(1 if flagged else 0)
-        if voided is not None:
-            assignments.append("voided=?")
-            params.append(1 if voided else 0)
-        if not assignments:
+            updates["flagged"] = 1 if flagged else 0
+        if not updates:
             return
-        sql = f"UPDATE transactions SET {', '.join(assignments)} WHERE id=?"
+        columns = list(updates)
+        assignments = ", ".join(f"{column}=?" for column in columns)
+        params = [updates[column] for column in columns]
+        sql = f"UPDATE transactions SET {assignments} WHERE id=?"
         for transaction_id in transaction_ids:
             self.conn.execute(sql, (*params, transaction_id))
         self.conn.commit()
@@ -5162,6 +5191,9 @@ class DataStore:
                 )
                 if apply_rules:
                     draft = self.apply_rules(draft)
+                cleared, reconciled, voided = normalize_status_flags(
+                    draft.cleared, draft.reconciled, draft.voided
+                )
                 self.conn.execute(
                     "INSERT INTO transactions(account_id, date, payee, category_id, amount, memo, "
                     "cleared, reconciled, remind, flagged, voided, payment, number, tags, "
@@ -5173,11 +5205,11 @@ class DataStore:
                         draft.category_id,
                         float(draft.amount),
                         draft.memo.strip(),
-                        1 if draft.reconciled or draft.cleared else 0,
-                        1 if draft.reconciled else 0,
+                        1 if cleared else 0,
+                        1 if reconciled else 0,
                         1 if draft.remind else 0,
                         1 if draft.flagged else 0,
-                        1 if draft.voided else 0,
+                        1 if voided else 0,
                         draft.payment.strip(),
                         draft.number.strip(),
                         draft.tags.strip(),

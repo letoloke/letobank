@@ -1482,6 +1482,33 @@ class LedgerHintTests(unittest.TestCase):
             self.assertTrue(rows[transaction_id].reconciled)
             self.assertFalse(rows[transaction_id].voided)
 
+    def test_ledger_void_and_reconcile_actions_are_mutually_exclusive(
+        self,
+    ) -> None:
+        target_id = self.window.model.rows[0].id
+        self.window._select_ids([target_id])
+
+        self.window._set_reconciled(True)
+        row = self.store.transaction(target_id)
+        assert row is not None
+        self.assertTrue(row.cleared)
+        self.assertTrue(row.reconciled)
+        self.assertFalse(row.voided)
+
+        self.window._toggle_void()
+        row = self.store.transaction(target_id)
+        assert row is not None
+        self.assertTrue(row.voided)
+        self.assertFalse(row.cleared)
+        self.assertFalse(row.reconciled)
+
+        self.window._set_reconciled(True)
+        row = self.store.transaction(target_id)
+        assert row is not None
+        self.assertTrue(row.cleared)
+        self.assertTrue(row.reconciled)
+        self.assertFalse(row.voided)
+
     def test_alt_v_reconciles_when_the_only_match_is_already_voided(
         self,
     ) -> None:

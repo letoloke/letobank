@@ -377,7 +377,7 @@ def statuses_from_row(
     if plan.has("status"):
         status = normalize(plan.value(row, "status"))
         if "void" in status or "anul" in status:
-            return True, False, False, False, True
+            return False, False, False, False, True
         if "reconcil" in status:
             return True, True, False, False, False
         if status_is_pending(status):
@@ -395,6 +395,9 @@ def statuses_from_row(
     remind = parse_bool(plan.value(row, "remind"), False) if plan.has("remind") else False
     flagged = parse_bool(plan.value(row, "flagged"), False) if plan.has("flagged") else False
     voided = parse_bool(plan.value(row, "voided"), False) if plan.has("voided") else False
-    if reconciled:
+    if voided:
+        cleared = False
+        reconciled = False
+    elif reconciled:
         cleared = True
     return cleared, reconciled, remind, flagged, voided
