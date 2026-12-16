@@ -92,6 +92,7 @@ from .widgets.dialogs import (
 from .widgets.scheduled import ScheduledPanel
 from .widgets.toast import Toast
 from .widgets.toolbar import AppToolbar
+from .widgets.utilities import UtilitiesWindow
 
 
 class MainWindow(QMainWindow):
@@ -109,6 +110,7 @@ class MainWindow(QMainWindow):
         self._recent_import_ids: set[int] = set()
         self.reports_window: ReportsWindow | None = None
         self.budget_window: BudgetWindow | None = None
+        self.utilities_window: UtilitiesWindow | None = None
         self._initial_focus_done = False
         self._charts_default_applied = False
         self._closing = False
@@ -272,6 +274,7 @@ class MainWindow(QMainWindow):
         self.act_focus_cashflow = self._action("Spending & Revenue", self.focus_cashflow)
         self.act_reports = self._action("Reports Window…", self.open_reports, "Ctrl+R")
         self.act_budgets = self._action("Budgets…", self.open_budgets, "Ctrl+B")
+        self.act_utilities = self._action("Utilities…", self.open_utilities)
         reports_menu = bar.addMenu("Reports")
         reports_menu.addAction(self.act_reports)
         reports_menu.addAction(self.act_budgets)
@@ -282,6 +285,7 @@ class MainWindow(QMainWindow):
         reports_menu.addAction(self.act_refresh)
 
         tools_menu = bar.addMenu("Tools")
+        tools_menu.addAction(self.act_utilities)
         tools_menu.addAction(self.act_preferences)
         tools_menu.addAction(
             self._action(
@@ -521,6 +525,11 @@ class MainWindow(QMainWindow):
                 self.budget_window.reload()
             except RuntimeError:
                 self.budget_window = None
+        if self.utilities_window is not None:
+            try:
+                self.utilities_window.reload()
+            except RuntimeError:
+                self.utilities_window = None
         self._update_actions()
 
     @staticmethod
@@ -576,6 +585,26 @@ class MainWindow(QMainWindow):
         window.destroyed.connect(lambda _obj=None: setattr(self, "budget_window", None))
         window.changed.connect(self.refresh_all)
         window.changed.connect(lambda: self._record_activity("Updated budgets"))
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def open_utilities(self) -> None:
+        if self.utilities_window is not None and self.utilities_window.isVisible():
+            self.utilities_window.show()
+            self.utilities_window.raise_()
+            self.utilities_window.activateWindow()
+            return
+        self._record_activity("Opened utilities window")
+        window = UtilitiesWindow(self.store, self)
+        self.utilities_window = window
+        window.destroyed.connect(
+            lambda _obj=None: setattr(self, "utilities_window", None)
+        )
+        window.changed.connect(self.refresh_all)
+        window.changed.connect(
+            lambda: self._record_activity("Updated utilities")
+        )
         window.show()
         window.raise_()
         window.activateWindow()

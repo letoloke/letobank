@@ -48,6 +48,9 @@ from .models import (
     Template,
     TransactionDraft,
     TransactionRow,
+    UtilityBill,
+    UtilityMeter,
+    UtilityReading,
 )
 from .prestamos import (
     add_months,
@@ -123,6 +126,46 @@ CREATE TABLE IF NOT EXISTS budgets (
     amount      REAL NOT NULL DEFAULT 0,
     updated_at  TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS utility_meters (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    kind          TEXT NOT NULL DEFAULT 'Electricity',
+    property      TEXT NOT NULL DEFAULT '',
+    unit          TEXT NOT NULL DEFAULT 'kWh',
+    account_id    INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    category_id   INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+    cycle_days    INTEGER NOT NULL DEFAULT 30,
+    unit_rate     REAL NOT NULL DEFAULT 0,
+    fixed_charge  REAL NOT NULL DEFAULT 0,
+    meter_number  TEXT NOT NULL DEFAULT '',
+    multiplier    REAL NOT NULL DEFAULT 1,
+    sort_order    INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS utility_readings (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    meter_id INTEGER NOT NULL REFERENCES utility_meters(id) ON DELETE CASCADE,
+    taken_on TEXT NOT NULL,
+    value    REAL NOT NULL,
+    note     TEXT NOT NULL DEFAULT '',
+    UNIQUE(meter_id, taken_on)
+);
+
+CREATE TABLE IF NOT EXISTS utility_bills (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    meter_id       INTEGER NOT NULL REFERENCES utility_meters(id) ON DELETE CASCADE,
+    transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+    period_start   TEXT NOT NULL DEFAULT '',
+    period_end     TEXT NOT NULL DEFAULT '',
+    usage          REAL NOT NULL DEFAULT 0,
+    bill_amount    REAL NOT NULL DEFAULT 0,
+    note           TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL DEFAULT ''
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_utility_bills_transaction
+    ON utility_bills(transaction_id) WHERE transaction_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS personal_loans (
     account_id               INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
@@ -3105,6 +3148,365 @@ class DataStore:
         )
         return statuses
 
+    # ------------------------------------------------------------- utilities
+    def _utility_meter_from_row(self, row: sqlite3.Row) -> UtilityMeter:
+        return UtilityMeter(
+            id=int(row["id"]),
+            name=str(row["name"] or ""),
+            kind=str(row["kind"] or "Electricity"),
+            property=str(row["property"] or ""),
+            unit=str(row["unit"] or "kWh"),
+            account_id=(
+                int(row["account_id"])
+                if row["account_id"] is not None
+                else None
+            ),
+            category_id=(
+                int(row["category_id"])
+                if row["category_id"] is not None
+                else None
+            ),
+            cycle_days=int(row["cycle_days"] or 30),
+            unit_rate=float(row["unit_rate"] or 0),
+            fixed_charge=float(row["fixed_charge"] or 0),
+            meter_number=str(row["meter_number"] or ""),
+            multiplier=float(row["multiplier"] or 1),
+            sort_order=int(row["sort_order"] or 0),
+            account_name=str(row["account_name"] or ""),
+            category_name=str(row["category_name"] or ""),
+        )
+
+    def utility_meters(self) -> list[UtilityMeter]:
+        rows = self._rows(
+            """
+            SELECT m.*, COALESCE(a.name, '') AS account_name,
+                   CASE WHEN p.name IS NOT NULL AND p.name <> ''
+                        THEN p.name || ' : ' || c.name
+                        ELSE COALESCE(c.name, '') END AS category_name
+            FROM utility_meters m
+            LEFT JOIN accounts a ON a.id = m.account_id
+            LEFT JOIN categories c ON c.id = m.category_id
+            LEFT JOIN categories p ON p.id = c.parent_id
+            ORDER BY m.sort_order, m.id
+            """
+        )
+        return [self._utility_meter_from_row(row) for row in rows]
+
+    def utility_meter(self, meter_id: int) -> UtilityMeter | None:
+        for meter in self.utility_meters():
+            if meter.id == int(meter_id):
+                return meter
+        return None
+
+    @staticmethod
+    def _utility_unit(kind: str) -> str:
+        return "kWh" if kind == "Electricity" else "m³"
+
+    def add_utility_meter(
+        self,
+        name: str,
+        kind: str = "Electricity",
+        *,
+        property: str = "",
+        account_id: int | None = None,
+        category_id: int | None = None,
+        cycle_days: int = 30,
+        unit_rate: float = 0.0,
+        fixed_charge: float = 0.0,
+        meter_number: str = "",
+        multiplier: float = 1.0,
+    ) -> int:
+        label = name.strip()
+        if not label:
+            raise ValueError("Meter name cannot be empty.")
+        kind = kind if kind in ("Electricity", "Water") else "Electricity"
+        row = self.conn.execute(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM utility_meters"
+        ).fetchone()
+        cur = self.conn.execute(
+            """
+            INSERT INTO utility_meters(
+                name, kind, property, unit, account_id, category_id,
+                cycle_days, unit_rate, fixed_charge, meter_number,
+                multiplier, sort_order
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                label,
+                kind,
+                property.strip(),
+                self._utility_unit(kind),
+                account_id,
+                category_id,
+                max(1, int(cycle_days)),
+                max(0.0, float(unit_rate)),
+                max(0.0, float(fixed_charge)),
+                meter_number.strip(),
+                max(0.0001, float(multiplier)),
+                int(row[0]),
+            ),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def update_utility_meter(
+        self,
+        meter_id: int,
+        name: str,
+        kind: str = "Electricity",
+        *,
+        property: str = "",
+        account_id: int | None = None,
+        category_id: int | None = None,
+        cycle_days: int = 30,
+        unit_rate: float = 0.0,
+        fixed_charge: float = 0.0,
+        meter_number: str = "",
+        multiplier: float = 1.0,
+    ) -> None:
+        label = name.strip()
+        if not label:
+            raise ValueError("Meter name cannot be empty.")
+        kind = kind if kind in ("Electricity", "Water") else "Electricity"
+        self.conn.execute(
+            """
+            UPDATE utility_meters SET
+                name=?, kind=?, property=?, unit=?, account_id=?,
+                category_id=?, cycle_days=?, unit_rate=?, fixed_charge=?,
+                meter_number=?, multiplier=?
+            WHERE id=?
+            """,
+            (
+                label,
+                kind,
+                property.strip(),
+                self._utility_unit(kind),
+                account_id,
+                category_id,
+                max(1, int(cycle_days)),
+                max(0.0, float(unit_rate)),
+                max(0.0, float(fixed_charge)),
+                meter_number.strip(),
+                max(0.0001, float(multiplier)),
+                int(meter_id),
+            ),
+        )
+        self.conn.commit()
+
+    def delete_utility_meter(self, meter_id: int) -> None:
+        self.conn.execute(
+            "DELETE FROM utility_meters WHERE id=?", (int(meter_id),)
+        )
+        self.conn.commit()
+
+    def utility_readings(self, meter_id: int) -> list[UtilityReading]:
+        rows = self.conn.execute(
+            """
+            SELECT id, meter_id, taken_on, value, note
+            FROM utility_readings WHERE meter_id=?
+            ORDER BY taken_on, id
+            """,
+            (int(meter_id),),
+        ).fetchall()
+        return [
+            UtilityReading(
+                id=int(row["id"]),
+                meter_id=int(row["meter_id"]),
+                taken_on=str(row["taken_on"]),
+                value=float(row["value"]),
+                note=str(row["note"] or ""),
+            )
+            for row in rows
+        ]
+
+    def add_utility_reading(
+        self,
+        meter_id: int,
+        taken_on: str,
+        value: float,
+        note: str = "",
+    ) -> int:
+        try:
+            day = date.fromisoformat(str(taken_on).strip()).isoformat()
+        except ValueError as exc:
+            raise ValueError("Choose a valid reading date.") from exc
+        self.conn.execute(
+            """
+            INSERT INTO utility_readings(meter_id, taken_on, value, note)
+            VALUES (?,?,?,?)
+            ON CONFLICT(meter_id, taken_on) DO UPDATE SET
+                value=excluded.value, note=excluded.note
+            """,
+            (int(meter_id), day, float(value), note.strip()),
+        )
+        self.conn.commit()
+        row = self.conn.execute(
+            "SELECT id FROM utility_readings WHERE meter_id=? AND taken_on=?",
+            (int(meter_id), day),
+        ).fetchone()
+        return int(row["id"])
+
+    def update_utility_reading(
+        self,
+        reading_id: int,
+        taken_on: str,
+        value: float,
+        note: str = "",
+    ) -> None:
+        try:
+            day = date.fromisoformat(str(taken_on).strip()).isoformat()
+        except ValueError as exc:
+            raise ValueError("Choose a valid reading date.") from exc
+        try:
+            self.conn.execute(
+                """
+                UPDATE utility_readings
+                SET taken_on=?, value=?, note=? WHERE id=?
+                """,
+                (day, float(value), note.strip(), int(reading_id)),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(
+                "There is already a reading for this meter on that date."
+            ) from exc
+        self.conn.commit()
+
+    def delete_utility_reading(self, reading_id: int) -> None:
+        self.conn.execute(
+            "DELETE FROM utility_readings WHERE id=?", (int(reading_id),)
+        )
+        self.conn.commit()
+
+    def utility_bills(self, meter_id: int | None = None) -> list[UtilityBill]:
+        sql = """
+            SELECT b.*, COALESCE(t.payee, '') AS transaction_payee,
+                   COALESCE(t.date, '') AS transaction_date,
+                   COALESCE(t.memo, '') AS transaction_memo
+            FROM utility_bills b
+            LEFT JOIN transactions t ON t.id = b.transaction_id
+        """
+        params: tuple = ()
+        if meter_id is not None:
+            sql += " WHERE b.meter_id=?"
+            params = (int(meter_id),)
+        sql += " ORDER BY b.period_end DESC, b.id DESC"
+        rows = self._rows(sql, params)
+        return [
+            UtilityBill(
+                id=int(row["id"]),
+                meter_id=int(row["meter_id"]),
+                transaction_id=(
+                    int(row["transaction_id"])
+                    if row["transaction_id"] is not None
+                    else None
+                ),
+                period_start=str(row["period_start"] or ""),
+                period_end=str(row["period_end"] or ""),
+                usage=float(row["usage"] or 0),
+                bill_amount=float(row["bill_amount"] or 0),
+                note=str(row["note"] or ""),
+                created_at=str(row["created_at"] or ""),
+                transaction_payee=str(row["transaction_payee"] or ""),
+                transaction_date=str(row["transaction_date"] or ""),
+                transaction_memo=str(row["transaction_memo"] or ""),
+            )
+            for row in rows
+        ]
+
+    def link_utility_bill(
+        self,
+        meter_id: int,
+        transaction_id: int,
+        period_start: str,
+        period_end: str,
+        usage: float,
+        note: str = "",
+    ) -> int:
+        meter = self.utility_meter(meter_id)
+        if meter is None:
+            raise ValueError("Meter not found.")
+        if meter.category_id is None:
+            raise ValueError(
+                "Set a utility category on the meter before linking bills."
+            )
+        transaction = self.transaction(transaction_id)
+        if transaction is None:
+            raise ValueError("Transaction not found.")
+        if transaction.is_split_child:
+            raise ValueError("Split lines cannot be linked as utility bills.")
+        if transaction.category_id != meter.category_id:
+            raise ValueError(
+                "The transaction category does not match this meter's "
+                "utility category."
+            )
+        if (
+            meter.account_id is not None
+            and transaction.account_id != meter.account_id
+        ):
+            raise ValueError(
+                "The transaction is not in the meter's configured account."
+            )
+        try:
+            start_day = date.fromisoformat(str(period_start).strip()).isoformat()
+            end_day = date.fromisoformat(str(period_end).strip()).isoformat()
+        except ValueError as exc:
+            raise ValueError("Choose a valid billing period.") from exc
+        if start_day > end_day:
+            raise ValueError("The billing period start must be before its end.")
+        try:
+            cur = self.conn.execute(
+                """
+                INSERT INTO utility_bills(
+                    meter_id, transaction_id, period_start, period_end,
+                    usage, bill_amount, note, created_at
+                ) VALUES (?,?,?,?,?,?,?,?)
+                """,
+                (
+                    int(meter_id),
+                    int(transaction_id),
+                    start_day,
+                    end_day,
+                    max(0.0, float(usage)),
+                    abs(float(transaction.amount)),
+                    note.strip(),
+                    datetime.now().isoformat(timespec="seconds"),
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(
+                "That transaction is already linked to a utility bill."
+            ) from exc
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def unlink_utility_bill(self, bill_id: int) -> None:
+        self.conn.execute(
+            "DELETE FROM utility_bills WHERE id=?", (int(bill_id),)
+        )
+        self.conn.commit()
+
+    def utility_category_transactions(
+        self, meter_id: int, limit: int = 100
+    ) -> list[TransactionRow]:
+        meter = self.utility_meter(meter_id)
+        if meter is None or meter.category_id is None:
+            return []
+        clauses = ["t.category_id = ?", "t.voided = 0"]
+        params: list = [int(meter.category_id)]
+        if meter.account_id is not None:
+            clauses.append("t.account_id = ?")
+            params.append(int(meter.account_id))
+        rows = self._transaction_query(
+            "WHERE " + " AND ".join(clauses), tuple(params)
+        )
+        transactions = [
+            self._to_transaction_row(row)
+            for row in rows
+            if not self._to_transaction_row(row).is_split_child
+        ]
+        transactions.sort(key=lambda row: (row.date, row.id), reverse=True)
+        return transactions[: max(1, int(limit))]
+
     # --------------------------------------------------------------- reports
     def date_span(self) -> tuple[date, date]:
         """First and last transaction date, or today when the ledger is empty."""
@@ -5454,6 +5856,9 @@ class DataStore:
 
     # ----------------------------------------------------------------- reset
     def reset_demo_data(self) -> None:
+        self.conn.execute("DELETE FROM utility_bills")
+        self.conn.execute("DELETE FROM utility_readings")
+        self.conn.execute("DELETE FROM utility_meters")
         self.conn.execute("DELETE FROM transactions")
         self.conn.execute("DELETE FROM scheduled")
         self.conn.execute("DELETE FROM accounts")

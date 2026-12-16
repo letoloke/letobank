@@ -521,3 +521,53 @@ class Template:
             or self.memo
             or self.status
         )
+
+
+@dataclass(slots=True)
+class UtilityMeter:
+    """One electricity or water meter tracked by the utilities module."""
+
+    id: int = 0
+    name: str = ""
+    kind: str = "Electricity"
+    property: str = ""
+    unit: str = "kWh"
+    account_id: int | None = None
+    category_id: int | None = None
+    cycle_days: int = 30
+    unit_rate: float = 0.0
+    fixed_charge: float = 0.0
+    meter_number: str = ""
+    multiplier: float = 1.0
+    sort_order: int = 0
+    account_name: str = ""
+    category_name: str = ""
+
+
+@dataclass(slots=True)
+class UtilityReading:
+    """One daily meter reading."""
+
+    id: int = 0
+    meter_id: int = 0
+    taken_on: str = ""
+    value: float = 0.0
+    note: str = ""
+
+
+@dataclass(slots=True)
+class UtilityBill:
+    """A ledger transaction linked to a meter's billing period."""
+
+    id: int = 0
+    meter_id: int = 0
+    transaction_id: int | None = None
+    period_start: str = ""
+    period_end: str = ""
+    usage: float = 0.0
+    bill_amount: float = 0.0
+    note: str = ""
+    created_at: str = ""
+    transaction_payee: str = ""
+    transaction_date: str = ""
+    transaction_memo: str = ""
