@@ -409,6 +409,39 @@ class UtilityStoreTests(unittest.TestCase):
         self.assertNotIn(other, ids)
         self.assertNotIn(voided, ids)
 
+    def test_v155_utility_tables_get_uuid_and_ocr_columns(self) -> None:
+        path = Path(self.tmp.name) / "v155.db"
+        store = DataStore(path, seed=False)
+        meter_id = store.add_utility_meter("Legacy meter", "Electricity")
+        store.add_utility_reading(meter_id, "2026-01-01", 100)
+        store.close()
+        # Recreate the v1.55 shape: utility rows without phone-sync columns.
+        conn = sqlite3.connect(path)
+        conn.executescript(
+            """
+            DROP INDEX IF EXISTS idx_utility_meters_uuid;
+            DROP INDEX IF EXISTS idx_utility_readings_uuid;
+            ALTER TABLE utility_meters DROP COLUMN uuid;
+            ALTER TABLE utility_readings DROP COLUMN uuid;
+            ALTER TABLE utility_readings DROP COLUMN source;
+            ALTER TABLE utility_readings DROP COLUMN ocr_text;
+            ALTER TABLE utility_readings DROP COLUMN ocr_confidence;
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        migrated = DataStore(path, seed=False)
+        try:
+            meter = migrated.utility_meter(meter_id)
+            self.assertTrue(meter.uuid)
+            reading = migrated.utility_readings(meter_id)[0]
+            self.assertTrue(reading.uuid)
+            self.assertEqual(reading.source, "")
+            self.assertIsNone(reading.ocr_confidence)
+        finally:
+            migrated.close()
+
     def test_old_database_gets_utility_tables_on_open(self) -> None:
         path = Path(self.tmp.name) / "old.db"
         conn = sqlite3.connect(path)

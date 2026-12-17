@@ -542,6 +542,7 @@ class UtilityMeter:
     sort_order: int = 0
     account_name: str = ""
     category_name: str = ""
+    uuid: str = ""
 
 
 @dataclass(slots=True)
@@ -553,6 +554,10 @@ class UtilityReading:
     taken_on: str = ""
     value: float = 0.0
     note: str = ""
+    uuid: str = ""
+    source: str = ""
+    ocr_text: str = ""
+    ocr_confidence: float | None = None
 
 
 @dataclass(slots=True)

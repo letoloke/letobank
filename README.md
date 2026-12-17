@@ -564,6 +564,11 @@ Meters are stored locally in the same SQLite database as the ledger.
   never changes the transaction's amount or category; unlinking leaves the
   transaction untouched. The window shows the period, usage, bill amount, cost
   per unit and linked transaction.
+- **LetoMeter companion** — pair the Android OCR app from **Tools → Connect
+  LetoMeter (QR)…**. It photographs a meter, runs on-device ML Kit OCR, asks
+  you to confirm or edit the number, queues readings offline, and syncs them to
+  the same `utility_readings` table. The Utilities window refreshes as readings
+  arrive.
 
 ## Personal loans
 
@@ -1245,9 +1250,14 @@ date,account,payee,category,memo,amount,cleared,reconciled,remind,flagged,voided
 
 `date` and `amount` are required; missing accounts/categories are created during import, and category text may be a `parent : child` label, which builds the subcategory automatically. Dates may be `YYYY-MM-DD`, `MM/DD/YYYY` or `DD/MM/YYYY`. Status, payment, number and tags columns are optional for older CSVs. Imports also accept HomeBank-style headers (`Fecha`, `Importe`, `Beneficiario`, `Memo`, `Pago`, `Número`, `Categoría`, `Etiquetas`), and a file without an Account column is imported into the account selected in the import dialog. Header mappings can be edited in the dialog and are remembered per header set.
 
-## LAN sync (Android companion)
+## LAN sync (Android companions)
 
-LetoBank accepts transactions from a phone on the same network, so the phone app only has to capture and queue. The Android companion lives in [`letobankGO`](https://github.com/letoloke/letobankGO). The endpoint starts with the app and prints its address and token:
+LetoBank accepts transactions from **LetoBank GO** and meter readings from
+**LetoMeter** on the same network, so the phone apps only have to capture and
+queue. The transaction companion lives in
+[`letobankGO`](https://github.com/letoloke/letobankGO); the OCR utilities
+companion is in the `letometer` Android project. The endpoint starts with the
+app and prints its address and token:
 
 ```
 LAN sync: http://192.168.1.165:8787  token: xeynVrqQfdPeXGgbcBsrahmmNRAw0eJA
@@ -1255,13 +1265,14 @@ LAN sync: http://192.168.1.165:8787  token: xeynVrqQfdPeXGgbcBsrahmmNRAw0eJA
 
 The port and token live in `~/.config/contapy/config.json` (`sync_port`, default `8787`, and `sync_token`, generated on first launch). Set `"sync_enabled": false` to turn the endpoint off. It listens only while LetoBank is running, is plain HTTP and is meant for a trusted LAN — there is no TLS and no cloud hop.
 
-**Tools → Connect LetoBank GO (QR)…** shows a scannable QR code plus copyable address/token values. The QR encodes a `letobankgo://connect?...` deep link; open **Settings → Scan QR code** in LetoBank GO to pair without typing the token. You can still paste the terminal values manually.
+**Tools → Connect LetoBank GO (QR)…** shows a scannable QR code plus copyable address/token values. The QR encodes a `letobankgo://connect?...` deep link; open **Settings → Scan QR code** in LetoBank GO to pair without typing the token. **Tools → Connect LetoMeter (QR)…** shows the same server/token with a `letometer://connect?...` link for LetoMeter's Settings → Scan QR code. You can still paste the terminal values manually.
 
 Request with `X-Sync-Token: <token>` (or `Authorization: Bearer <token>`):
 
 - `GET /api/ping` — liveness plus version.
-- `GET /api/meta` — accounts, categories (`Parent : Child` labels), payees, payments, tags and the allowed statuses, for populating the phone's form.
+- `GET /api/meta` — accounts, categories (`Parent : Child` labels), payees, payments, tags, allowed statuses and `utility_meters` (stable UUID, name, kind, property, unit, meter number, cycle, latest reading) for populating the phone forms.
 - `POST /api/transactions` — `{"transactions": [...]}` or a bare JSON array; up to 500 rows per request.
+- `POST /api/utility-readings` — `{"readings": [...]}` or a bare JSON array; up to 500 readings per request.
 
 ```json
 {
@@ -1289,6 +1300,32 @@ Request with `X-Sync-Token: <token>` (or `Authorization: Bearer <token>`):
 - `status` is one of `none`, `cleared`, `reconciled`, `remind`, `flagged`, `voided` (default `cleared`). Add `"apply_rules": false` to skip the automatic assignment rules for a batch.
 - The response lists a per-row result (`inserted`, `duplicate` or `error` with a reason) and totals. Rows are independent: one bad row does not block the rest, and `503` means the database was busy — retry later.
 - Accepted rows appear in the dashboard immediately and carry a session-only blue **GO** badge in the ledger; the desktop store adds a stable `uuid` to every transaction (existing rows are backfilled on open).
+
+### LetoMeter readings
+
+LetoMeter posts confirmed meter readings to `POST /api/utility-readings`:
+
+```json
+{
+  "readings": [
+    {
+      "uuid": "f0a1...9c3e",
+      "meter_uuid": "1b7c...aa10",
+      "taken_on": "2026-12-16",
+      "value": 45678.2,
+      "note": "morning photo",
+      "source": "LetoMeter",
+      "ocr_text": "CFE Medidor\n0045678.2 kWh",
+      "ocr_confidence": 0.91
+    }
+  ]
+}
+```
+
+- `uuid` makes retries idempotent (`inserted` / `duplicate`), and `meter_uuid` (or a case-insensitive `meter` name fallback) must match a meter in **Tools → Utilities…**.
+- Reading dates use ISO `YYYY-MM-DD`; a second reading for the same meter and date is rejected with a clear error so the desktop value is never silently overwritten.
+- `ocr_text` is kept for audit/debugging; `value` is always the number the user confirmed in LetoMeter. Photos remain on the phone.
+- Accepted readings appear in the Utilities window immediately and are written to `utility_readings`; existing meters and readings get stable UUIDs on migration.
 
 ## How it works
 
@@ -1332,7 +1369,7 @@ tests/test_omarchy.py       palette parsing, dark/light tokens and fallbacks
 python3 -m unittest discover -s tests -v
 ```
 
-Six hundred and sixty-five tests cover electricity/water meter storage, reading maths, leak and excess-use alerts, bill estimates, advisory one-to-one utility bill links and migrations, the reference balances, the rolling donut total and income breakdown, selectable date formats and their default, the saved ledger status filter including the No tags view, bulk ledger editing with mixed-value warnings, ledger undo, sortable ledger columns with selection restoration, number column, remembered column visibility and combined Amount mode, selected sums including voided rows, post-edit reselection with active-filter preservation and account following, reopening a ledger on the last edited transaction, ledger transaction copy/paste, bare-number amount/memo search and amount expressions, memo and amount clipboard, the E edit shortcut, rule search and applying rules to existing ledger transactions with modified-count feedback, saved templates (storage and order, editor round-trips, status assignment and migration, manager search, duplication and deletion, template-picker arrow navigation and Enter-to-apply, applying a chosen template, per-field overwrite/fill-empty, tags fill/append/overwrite, memo append, transfer/split skipping and ledger integration), payee CRUD and reassignment, strict payee/category typing and category autocomplete focus, Markdown activity history, database switching, Ctrl+R reconciliation in the ledger and transaction editor, split transactions (storage, editing, balanced allocation, ledger children, reports, budgets, category lists and undo), income-to-transfer direction and account restoration, uncategorized category highlighting, transfer and voided category labels, permanent transfer tags with migration, responsive account-sidebar columns, exact-amount highlighting for voiding, reconcile-only matching, and the read-only 7-day-before matching-subset highlight with its Alt+V/Alt+H hints, assignment rules (multiple conditions with ANY/ALL, missing-rule creation from search, memo/payee matching, case sensitivity, regular expressions, amount operators and AND/OR, overwrite versus fill-empty, storage, add and import integration and the rules dialogs), subcategories (typed creation in the editor and imports, storage, reports, budgets, category transaction lists with header sorting and editing, voided-row toggle, transaction counts with parent roll-up and split de-duplication, name/count sorting, search, single and multi-category deletion, E confirmation, Enter-to-edit and the Expense/Income manager tabs), monthly budgets with configurable period start days and six-month budget trends, personal credit contracts with amortization, Mercado Pago contract-table import, transfer payments with automatic installment matching, late fees, early payments, automatic loan-account reconciliation and configurable alerts, interactive chart drill-down (dashboard slices and months, report category and uncategorized transaction lists with date/account/search filters, non-category row selection, transfer exclusion from reports, Sankey account-to-group flows with Other folding), app-wide internal-window-name watermarks with click-to-copy behavior, the dashboard budgets panel beside the scheduled strip, posting schedules, running ledger balances, reconciled/cleared transitions, voided transactions, unreconciled-account alerts, the searchable Ctrl+K shortcut list and its application-wide action (including modal dialogs), HomeBank automatic-assignment import (conditions, payees, categories, payments, tags, notes, overwrite flags, duplicates and invalid references), the 70-row HomeBank bank-CSV import, Airbnb transaction conversion with `Monto` reconciliation, custom and remembered header mappings, the Ctrl+I import menu, sortable import previews with bulk row selection/checking, memo-as-payee defaulting off, session-only NEW badges for imported rows, GO badges for LetoBank GO imports and EDIT badges for modified rows, pre-import database backups, reverting the last main-window import (including split and transfer rows), CSV round-trips, duplicate detection, report aggregation, remind flags, demo reset, the Booking/Sabee consolidation, Banamex HTML statement conversion, Nubank credit-card PDF statement conversion, Mercado Pago PDF statement conversion (including installment memos, opening-balance skipping, year rollover, and non-statement PDF skipping), and Omarchy palette parsing, theme discovery and fallbacks (dark, light, contrast), the LetoBank CLI terminal theme and its monospace/zero-radius styling, the Mercado Pago CSV export transform with optional external-reference memos, saved theme snapshots, tiled/floating ledger windows, linked donut/report hover, platform-aware config/data paths, the startup database chooser, temporary-path guard, the superfile-style LetoBank file chooser and its Qt/portal fallbacks for opens, multi-selects and saves, the desktop launcher entry and clean widget teardown at exit, the single-instance guard and database forwarding, the bundled LetoBank mark and multi-size app icon, the updater command, Windows asset bundling, the portable setup backup archive, multi-document imports that combine same-structure files and reject mismatched columns, accent-insensitive search across every search box, the screen-height-aware Preferences dialog, credit-card statement signs and net totals, credit-card transfer matching in the import preview, source→target transfer labels in the ledger, and the LAN sync endpoint (token auth, idempotent ingest, row-level validation errors and the HTTP round-trip), and QR pairing deep links.
+Six hundred and sixty-nine tests cover electricity/water meter storage, reading maths, leak and excess-use alerts, bill estimates, advisory one-to-one utility bill links and migrations, LetoMeter reading sync and pairing, the reference balances, the rolling donut total and income breakdown, selectable date formats and their default, the saved ledger status filter including the No tags view, bulk ledger editing with mixed-value warnings, ledger undo, sortable ledger columns with selection restoration, number column, remembered column visibility and combined Amount mode, selected sums including voided rows, post-edit reselection with active-filter preservation and account following, reopening a ledger on the last edited transaction, ledger transaction copy/paste, bare-number amount/memo search and amount expressions, memo and amount clipboard, the E edit shortcut, rule search and applying rules to existing ledger transactions with modified-count feedback, saved templates (storage and order, editor round-trips, status assignment and migration, manager search, duplication and deletion, template-picker arrow navigation and Enter-to-apply, applying a chosen template, per-field overwrite/fill-empty, tags fill/append/overwrite, memo append, transfer/split skipping and ledger integration), payee CRUD and reassignment, strict payee/category typing and category autocomplete focus, Markdown activity history, database switching, Ctrl+R reconciliation in the ledger and transaction editor, split transactions (storage, editing, balanced allocation, ledger children, reports, budgets, category lists and undo), income-to-transfer direction and account restoration, uncategorized category highlighting, transfer and voided category labels, permanent transfer tags with migration, responsive account-sidebar columns, exact-amount highlighting for voiding, reconcile-only matching, and the read-only 7-day-before matching-subset highlight with its Alt+V/Alt+H hints, assignment rules (multiple conditions with ANY/ALL, missing-rule creation from search, memo/payee matching, case sensitivity, regular expressions, amount operators and AND/OR, overwrite versus fill-empty, storage, add and import integration and the rules dialogs), subcategories (typed creation in the editor and imports, storage, reports, budgets, category transaction lists with header sorting and editing, voided-row toggle, transaction counts with parent roll-up and split de-duplication, name/count sorting, search, single and multi-category deletion, E confirmation, Enter-to-edit and the Expense/Income manager tabs), monthly budgets with configurable period start days and six-month budget trends, personal credit contracts with amortization, Mercado Pago contract-table import, transfer payments with automatic installment matching, late fees, early payments, automatic loan-account reconciliation and configurable alerts, interactive chart drill-down (dashboard slices and months, report category and uncategorized transaction lists with date/account/search filters, non-category row selection, transfer exclusion from reports, Sankey account-to-group flows with Other folding), app-wide internal-window-name watermarks with click-to-copy behavior, the dashboard budgets panel beside the scheduled strip, posting schedules, running ledger balances, reconciled/cleared transitions, voided transactions, unreconciled-account alerts, the searchable Ctrl+K shortcut list and its application-wide action (including modal dialogs), HomeBank automatic-assignment import (conditions, payees, categories, payments, tags, notes, overwrite flags, duplicates and invalid references), the 70-row HomeBank bank-CSV import, Airbnb transaction conversion with `Monto` reconciliation, custom and remembered header mappings, the Ctrl+I import menu, sortable import previews with bulk row selection/checking, memo-as-payee defaulting off, session-only NEW badges for imported rows, GO badges for LetoBank GO imports and EDIT badges for modified rows, pre-import database backups, reverting the last main-window import (including split and transfer rows), CSV round-trips, duplicate detection, report aggregation, remind flags, demo reset, the Booking/Sabee consolidation, Banamex HTML statement conversion, Nubank credit-card PDF statement conversion, Mercado Pago PDF statement conversion (including installment memos, opening-balance skipping, year rollover, and non-statement PDF skipping), and Omarchy palette parsing, theme discovery and fallbacks (dark, light, contrast), the LetoBank CLI terminal theme and its monospace/zero-radius styling, the Mercado Pago CSV export transform with optional external-reference memos, saved theme snapshots, tiled/floating ledger windows, linked donut/report hover, platform-aware config/data paths, the startup database chooser, temporary-path guard, the superfile-style LetoBank file chooser and its Qt/portal fallbacks for opens, multi-selects and saves, the desktop launcher entry and clean widget teardown at exit, the single-instance guard and database forwarding, the bundled LetoBank mark and multi-size app icon, the updater command, Windows asset bundling, the portable setup backup archive, multi-document imports that combine same-structure files and reject mismatched columns, accent-insensitive search across every search box, the screen-height-aware Preferences dialog, credit-card statement signs and net totals, credit-card transfer matching in the import preview, source→target transfer labels in the ledger, and the LAN sync endpoint (token auth, idempotent ingest, row-level validation errors and the HTTP round-trip), and QR pairing deep links.
 
 ## Notes / limitations
 

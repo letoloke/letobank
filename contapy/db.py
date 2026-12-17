@@ -10,6 +10,7 @@ from __future__ import annotations
 import calendar
 import csv
 import json
+import math
 import os
 import shutil
 import sqlite3
@@ -140,15 +141,20 @@ CREATE TABLE IF NOT EXISTS utility_meters (
     fixed_charge  REAL NOT NULL DEFAULT 0,
     meter_number  TEXT NOT NULL DEFAULT '',
     multiplier    REAL NOT NULL DEFAULT 1,
-    sort_order    INTEGER NOT NULL DEFAULT 0
+    sort_order    INTEGER NOT NULL DEFAULT 0,
+    uuid          TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS utility_readings (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    meter_id INTEGER NOT NULL REFERENCES utility_meters(id) ON DELETE CASCADE,
-    taken_on TEXT NOT NULL,
-    value    REAL NOT NULL,
-    note     TEXT NOT NULL DEFAULT '',
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    meter_id       INTEGER NOT NULL REFERENCES utility_meters(id) ON DELETE CASCADE,
+    taken_on       TEXT NOT NULL,
+    value          REAL NOT NULL,
+    note           TEXT NOT NULL DEFAULT '',
+    uuid           TEXT NOT NULL DEFAULT '',
+    source         TEXT NOT NULL DEFAULT '',
+    ocr_text       TEXT NOT NULL DEFAULT '',
+    ocr_confidence REAL,
     UNIQUE(meter_id, taken_on)
 );
 
@@ -731,6 +737,7 @@ class DataStore:
         if prepare:
             self.conn.executescript(SCHEMA)
             self._migrate()
+            self._migrate_utilities()
             self._refresh_transfer_tags()
             self._migrate_source_tags_to_column()
             self._normalize_void_statuses()
@@ -3148,6 +3155,45 @@ class DataStore:
         )
         return statuses
 
+    def _migrate_utilities(self) -> None:
+        """Give utility rows stable identities for phone-companion sync."""
+        meter_columns = {
+            row[1]
+            for row in self.conn.execute("PRAGMA table_info(utility_meters)")
+        }
+        if "uuid" not in meter_columns:
+            self.conn.execute(
+                "ALTER TABLE utility_meters ADD COLUMN uuid TEXT NOT NULL DEFAULT ''"
+            )
+        reading_columns = {
+            row[1]
+            for row in self.conn.execute("PRAGMA table_info(utility_readings)")
+        }
+        additions = {
+            "uuid": "TEXT NOT NULL DEFAULT ''",
+            "source": "TEXT NOT NULL DEFAULT ''",
+            "ocr_text": "TEXT NOT NULL DEFAULT ''",
+            "ocr_confidence": "REAL",
+        }
+        for name, definition in additions.items():
+            if name not in reading_columns:
+                self.conn.execute(
+                    f"ALTER TABLE utility_readings ADD COLUMN {name} {definition}"
+                )
+        for table in ("utility_meters", "utility_readings"):
+            rows = self.conn.execute(
+                f"SELECT id FROM {table} WHERE uuid IS NULL OR uuid = ''"
+            ).fetchall()
+            for row in rows:
+                self.conn.execute(
+                    f"UPDATE {table} SET uuid = ? WHERE id = ?",
+                    (uuid.uuid4().hex, int(row["id"])),
+                )
+            self.conn.execute(
+                f"CREATE UNIQUE INDEX IF NOT EXISTS idx_{table}_uuid "
+                f"ON {table}(uuid) WHERE uuid <> ''"
+            )
+
     # ------------------------------------------------------------- utilities
     def _utility_meter_from_row(self, row: sqlite3.Row) -> UtilityMeter:
         return UtilityMeter(
@@ -3174,6 +3220,7 @@ class DataStore:
             sort_order=int(row["sort_order"] or 0),
             account_name=str(row["account_name"] or ""),
             category_name=str(row["category_name"] or ""),
+            uuid=str(row["uuid"] or ""),
         )
 
     def utility_meters(self) -> list[UtilityMeter]:
@@ -3228,8 +3275,8 @@ class DataStore:
             INSERT INTO utility_meters(
                 name, kind, property, unit, account_id, category_id,
                 cycle_days, unit_rate, fixed_charge, meter_number,
-                multiplier, sort_order
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                multiplier, sort_order, uuid
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 label,
@@ -3244,6 +3291,7 @@ class DataStore:
                 meter_number.strip(),
                 max(0.0001, float(multiplier)),
                 int(row[0]),
+                uuid.uuid4().hex,
             ),
         )
         self.conn.commit()
@@ -3302,7 +3350,8 @@ class DataStore:
     def utility_readings(self, meter_id: int) -> list[UtilityReading]:
         rows = self.conn.execute(
             """
-            SELECT id, meter_id, taken_on, value, note
+            SELECT id, meter_id, taken_on, value, note, uuid, source,
+                   ocr_text, ocr_confidence
             FROM utility_readings WHERE meter_id=?
             ORDER BY taken_on, id
             """,
@@ -3315,6 +3364,14 @@ class DataStore:
                 taken_on=str(row["taken_on"]),
                 value=float(row["value"]),
                 note=str(row["note"] or ""),
+                uuid=str(row["uuid"] or ""),
+                source=str(row["source"] or ""),
+                ocr_text=str(row["ocr_text"] or ""),
+                ocr_confidence=(
+                    float(row["ocr_confidence"])
+                    if row["ocr_confidence"] is not None
+                    else None
+                ),
             )
             for row in rows
         ]
@@ -3325,6 +3382,8 @@ class DataStore:
         taken_on: str,
         value: float,
         note: str = "",
+        *,
+        source: str = "Desktop",
     ) -> int:
         try:
             day = date.fromisoformat(str(taken_on).strip()).isoformat()
@@ -3332,12 +3391,21 @@ class DataStore:
             raise ValueError("Choose a valid reading date.") from exc
         self.conn.execute(
             """
-            INSERT INTO utility_readings(meter_id, taken_on, value, note)
-            VALUES (?,?,?,?)
+            INSERT INTO utility_readings(
+                meter_id, taken_on, value, note, uuid, source
+            ) VALUES (?,?,?,?,?,?)
             ON CONFLICT(meter_id, taken_on) DO UPDATE SET
-                value=excluded.value, note=excluded.note
+                value=excluded.value, note=excluded.note,
+                source=excluded.source, ocr_text='', ocr_confidence=NULL
             """,
-            (int(meter_id), day, float(value), note.strip()),
+            (
+                int(meter_id),
+                day,
+                float(value),
+                note.strip(),
+                uuid.uuid4().hex,
+                source.strip(),
+            ),
         )
         self.conn.commit()
         row = self.conn.execute(
@@ -3506,6 +3574,166 @@ class DataStore:
         ]
         transactions.sort(key=lambda row: (row.date, row.id), reverse=True)
         return transactions[: max(1, int(limit))]
+
+    def utility_sync_meta(self) -> list[dict]:
+        """Meters plus their latest known reading for LetoMeter."""
+        result: list[dict] = []
+        for meter in self.utility_meters():
+            latest = self.conn.execute(
+                """
+                SELECT taken_on, value FROM utility_readings
+                WHERE meter_id=? ORDER BY taken_on DESC, id DESC LIMIT 1
+                """,
+                (meter.id,),
+            ).fetchone()
+            result.append(
+                {
+                    "uuid": meter.uuid,
+                    "name": meter.name,
+                    "kind": meter.kind,
+                    "property": meter.property,
+                    "unit": meter.unit,
+                    "meter_number": meter.meter_number,
+                    "cycle_days": meter.cycle_days,
+                    "latest_date": str(latest["taken_on"]) if latest else "",
+                    "latest_value": (
+                        float(latest["value"]) if latest else None
+                    ),
+                }
+            )
+        return result
+
+    def ingest_sync_readings(self, items: list[dict]) -> list[dict]:
+        """Insert meter readings posted by LetoMeter; safe to retry."""
+        return [self._ingest_sync_reading(item) for item in items]
+
+    def _ingest_sync_reading(self, item: dict) -> dict:
+        if not isinstance(item, dict):
+            return {
+                "uuid": None,
+                "status": "error",
+                "id": None,
+                "error": "reading must be a JSON object",
+            }
+        sync_id = str(item.get("uuid") or "").strip()
+        if not sync_id:
+            return {
+                "uuid": None,
+                "status": "error",
+                "id": None,
+                "error": "uuid is required",
+            }
+        existing = self.conn.execute(
+            "SELECT id FROM utility_readings WHERE uuid = ?", (sync_id,)
+        ).fetchone()
+        if existing is not None:
+            return {
+                "uuid": sync_id,
+                "status": "duplicate",
+                "id": int(existing["id"]),
+                "error": None,
+            }
+        meter = None
+        meter_uuid = str(item.get("meter_uuid") or "").strip()
+        if meter_uuid:
+            meter = next(
+                (
+                    entry
+                    for entry in self.utility_meters()
+                    if entry.uuid == meter_uuid
+                ),
+                None,
+            )
+        else:
+            meter_name = str(item.get("meter") or "").strip()
+            if meter_name:
+                meter = next(
+                    (
+                        entry
+                        for entry in self.utility_meters()
+                        if entry.name.casefold() == meter_name.casefold()
+                    ),
+                    None,
+                )
+        if meter is None:
+            return {
+                "uuid": sync_id,
+                "status": "error",
+                "id": None,
+                "error": "unknown meter",
+            }
+        raw_date = str(
+            item.get("taken_on") or item.get("date") or ""
+        ).strip()
+        try:
+            day = date.fromisoformat(raw_date).isoformat()
+        except ValueError:
+            return {
+                "uuid": sync_id,
+                "status": "error",
+                "id": None,
+                "error": "date must be YYYY-MM-DD",
+            }
+        try:
+            value = float(item.get("value"))
+        except (TypeError, ValueError):
+            return {
+                "uuid": sync_id,
+                "status": "error",
+                "id": None,
+                "error": "value must be a number",
+            }
+        if not math.isfinite(value):
+            return {
+                "uuid": sync_id,
+                "status": "error",
+                "id": None,
+                "error": "value must be finite",
+            }
+        raw_confidence = item.get("ocr_confidence")
+        try:
+            confidence = (
+                float(raw_confidence)
+                if raw_confidence is not None
+                else None
+            )
+        except (TypeError, ValueError):
+            confidence = None
+        try:
+            cur = self.conn.execute(
+                """
+                INSERT INTO utility_readings(
+                    meter_id, taken_on, value, note, uuid, source,
+                    ocr_text, ocr_confidence
+                ) VALUES (?,?,?,?,?,?,?,?)
+                """,
+                (
+                    meter.id,
+                    day,
+                    value,
+                    str(item.get("note") or "").strip(),
+                    sync_id,
+                    str(item.get("source") or "LetoMeter").strip(),
+                    str(item.get("ocr_text") or "").strip(),
+                    confidence,
+                ),
+            )
+        except sqlite3.IntegrityError:
+            return {
+                "uuid": sync_id,
+                "status": "error",
+                "id": None,
+                "error": (
+                    "a reading already exists for this meter on that date"
+                ),
+            }
+        self.conn.commit()
+        return {
+            "uuid": sync_id,
+            "status": "inserted",
+            "id": int(cur.lastrowid),
+            "error": None,
+        }
 
     # --------------------------------------------------------------- reports
     def date_span(self) -> tuple[date, date]:
@@ -5717,6 +5945,7 @@ class DataStore:
             "payments": self.payments(),
             "tags": self.tags(),
             "statuses": list(_SYNC_STATUS_FLAGS),
+            "utility_meters": self.utility_sync_meta(),
         }
 
     def ingest_sync_transactions(

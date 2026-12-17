@@ -10,6 +10,7 @@ Endpoints (all require the shared token):
     GET  /api/ping          liveness probe
     GET  /api/meta          accounts, categories, payees, payments, tags
     POST /api/transactions  {"transactions": [...]} or a bare JSON array
+    POST /api/utility-readings  {"readings": [...]} or a bare JSON array
 """
 
 from __future__ import annotations
@@ -61,12 +62,14 @@ class SyncServer:
         port: int = 8787,
         host: str = "0.0.0.0",
         on_ingest: Callable[[list[int]], None] | None = None,
+        on_readings_ingest: Callable[[list[int]], None] | None = None,
     ) -> None:
         self.db_path = Path(db_path)
         self.token = token
         self.port = int(port)
         self.host = host
         self.on_ingest = on_ingest
+        self.on_readings_ingest = on_readings_ingest
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -167,16 +170,92 @@ class SyncServer:
                         return self._json(503, {"error": f"database busy: {exc}"})
                 return self._json(404, {"error": "not found"})
 
+            def _finish_ingest(
+                self,
+                results: list[dict],
+                callback: Callable[[list[int]], None] | None,
+            ) -> None:
+                inserted = sum(
+                    1 for r in results if r["status"] == "inserted"
+                )
+                inserted_ids = [
+                    int(r["id"])
+                    for r in results
+                    if r["status"] == "inserted" and r["id"] is not None
+                ]
+                duplicates = sum(
+                    1 for r in results if r["status"] == "duplicate"
+                )
+                errors = sum(1 for r in results if r["status"] == "error")
+                if inserted_ids and callback is not None:
+                    try:
+                        callback(inserted_ids)
+                    except Exception:  # a UI refresh must never fail the sync
+                        pass
+                self._json(
+                    200,
+                    {
+                        "inserted": inserted,
+                        "duplicate": duplicates,
+                        "errors": errors,
+                        "results": results,
+                    },
+                )
+
             def do_POST(self) -> None:  # noqa: N802
                 if not self._authorized():
                     return self._unauthorized()
                 path = self.path.split("?", 1)[0].rstrip("/") or "/"
-                if path != "/api/transactions":
+                if path not in ("/api/transactions", "/api/utility-readings"):
                     return self._json(404, {"error": "not found"})
 
                 payload = self._read_payload()
                 if payload is None:
                     return
+                utility = path == "/api/utility-readings"
+                if utility:
+                    if isinstance(payload, list):
+                        items = payload
+                    elif isinstance(payload, dict):
+                        items = payload.get(
+                            "readings", payload.get("items", payload.get("utility_readings"))
+                        )
+                        if items is None:
+                            return self._json(
+                                400,
+                                {"error": "missing 'readings' array"},
+                            )
+                    else:
+                        items = None
+                    if not isinstance(items, list):
+                        return self._json(
+                            400, {"error": "'readings' must be an array"}
+                        )
+                    if len(items) > 500:
+                        return self._json(
+                            400,
+                            {"error": "at most 500 readings per request"},
+                        )
+                    try:
+                        store = DataStore(
+                            server.db_path, seed=False, prepare=True
+                        )
+                        try:
+                            results = store.ingest_sync_readings(items)
+                        finally:
+                            store.close()
+                    except sqlite3.OperationalError as exc:
+                        return self._json(
+                            503, {"error": f"database busy: {exc}"}
+                        )
+                    except sqlite3.Error as exc:
+                        return self._json(
+                            500, {"error": f"database error: {exc}"}
+                        )
+                    return self._finish_ingest(
+                        results, server.on_readings_ingest
+                    )
+
                 if isinstance(payload, list):
                     items = payload
                     apply_rules = True
@@ -206,28 +285,7 @@ class SyncServer:
                 except sqlite3.Error as exc:
                     return self._json(500, {"error": f"database error: {exc}"})
 
-                inserted = sum(1 for r in results if r["status"] == "inserted")
-                inserted_ids = [
-                    int(r["id"])
-                    for r in results
-                    if r["status"] == "inserted" and r["id"] is not None
-                ]
-                duplicates = sum(1 for r in results if r["status"] == "duplicate")
-                errors = sum(1 for r in results if r["status"] == "error")
-                if inserted_ids and server.on_ingest is not None:
-                    try:
-                        server.on_ingest(inserted_ids)
-                    except Exception:  # a UI refresh must never fail the sync
-                        pass
-                return self._json(
-                    200,
-                    {
-                        "inserted": inserted,
-                        "duplicate": duplicates,
-                        "errors": errors,
-                        "results": results,
-                    },
-                )
+                return self._finish_ingest(results, server.on_ingest)
 
         try:
             httpd = ThreadingHTTPServer((self.host, self.port), Handler)

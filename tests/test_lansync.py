@@ -154,6 +154,69 @@ class SyncStoreTests(unittest.TestCase):
         self.assertIn("cleared", meta["statuses"])
         self.assertTrue(all("name" in c for c in meta["categories"]))
 
+    def test_utility_readings_ingest_is_idempotent_and_validated(self) -> None:
+        meter_id = self.store.add_utility_meter(
+            "Home power", "Electricity", property="House"
+        )
+        meter = self.store.utility_meter(meter_id)
+        meta = self.store.sync_meta()
+        self.assertEqual(meta["utility_meters"][0]["uuid"], meter.uuid)
+        self.assertEqual(meta["utility_meters"][0]["name"], "Home power")
+
+        def reading(**overrides):
+            item = {
+                "uuid": "meter-reading-1",
+                "meter_uuid": meter.uuid,
+                "taken_on": "2026-12-01",
+                "value": 1234.5,
+                "note": "from photo",
+                "ocr_text": "001234.5 kWh",
+                "ocr_confidence": 0.91,
+            }
+            item.update(overrides)
+            return item
+
+        results = self.store.ingest_sync_readings(
+            [
+                reading(),
+                reading(),  # duplicate uuid
+                reading(uuid="reading-2"),  # same meter/date conflict
+                reading(uuid="reading-3", meter_uuid="missing"),
+                reading(uuid="reading-4", taken_on="01/12/2026"),
+                reading(uuid="reading-5", value="abc"),
+                reading(uuid="reading-6", meter_uuid="", meter="home power",
+                        taken_on="2026-12-02", value=1236.0),
+                "not-a-dict",
+            ]
+        )
+        self.assertEqual(
+            [r["status"] for r in results],
+            [
+                "inserted",
+                "duplicate",
+                "error",
+                "error",
+                "error",
+                "error",
+                "inserted",
+                "error",
+            ],
+        )
+        self.assertIn("already exists", results[2]["error"])
+        self.assertIn("unknown meter", results[3]["error"])
+        self.assertIn("date", results[4]["error"])
+        self.assertIn("number", results[5]["error"])
+
+        rows = self.store.utility_readings(meter_id)
+        self.assertEqual(len(rows), 2)
+        first = rows[0]
+        self.assertEqual(first.uuid, "meter-reading-1")
+        self.assertEqual(first.source, "LetoMeter")
+        self.assertEqual(first.ocr_text, "001234.5 kWh")
+        self.assertAlmostEqual(first.ocr_confidence, 0.91)
+        # Reply uuid is stable for retries.
+        self.assertEqual(results[0]["uuid"], "meter-reading-1")
+
     def test_legacy_rows_get_a_uuid_on_open(self) -> None:
         self.store.add_transaction(
             TransactionDraft(
@@ -215,13 +278,19 @@ class SyncServerTests(unittest.TestCase):
         store.add_account("Wallet", "Cash", 0.0)
         store.close()
         self.ingested: list[list[int]] = []
+        self.readings_ingested: list[list[int]] = []
         self.done = threading.Event()
+        self.readings_done = threading.Event()
         self.server = SyncServer(
             self.path,
             TOKEN,
             port=0,
             host="127.0.0.1",
             on_ingest=lambda ids: (self.ingested.append(ids), self.done.set()),
+            on_readings_ingest=lambda ids: (
+                self.readings_ingested.append(ids),
+                self.readings_done.set(),
+            ),
         )
         self.assertIsNotNone(self.server.start())
         self.base = f"http://127.0.0.1:{self.server.port_in_use}"
@@ -294,6 +363,68 @@ class SyncServerTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.request("/api/whatever")
         self.assertEqual(caught.exception.code, 404)
+
+
+    def test_utility_meta_and_reading_post(self) -> None:
+        from contapy.db import DataStore as Store
+
+        store = Store(self.path, seed=False)
+        meter_id = store.add_utility_meter("Water tank", "Water")
+        meter = store.utility_meter(meter_id)
+        store.close()
+
+        status, meta = self.request("/api/meta")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            [m["uuid"] for m in meta["utility_meters"]], [meter.uuid]
+        )
+
+        payload = {
+            "readings": [
+                {
+                    "uuid": "letometer-1",
+                    "meter_uuid": meter.uuid,
+                    "taken_on": "2026-12-16",
+                    "value": 345.6,
+                    "ocr_text": "000345.6 m3",
+                    "ocr_confidence": 0.88,
+                }
+            ]
+        }
+        status, body = self.request("/api/utility-readings", payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["inserted"], 1)
+        self.assertEqual(body["errors"], 0)
+        self.assertTrue(self.readings_done.wait(timeout=2))
+        self.assertEqual(
+            self.readings_ingested, [[body["results"][0]["id"]]]
+        )
+
+        status, body = self.request("/api/utility-readings", payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["inserted"], 0)
+        self.assertEqual(body["duplicate"], 1)
+
+        status, body = self.request(
+            "/api/utility-readings",
+            {"readings": [{"uuid": "bad", "meter": "Water tank"}]},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["errors"], 1)
+
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.request(
+                "/api/utility-readings", {"readings": "not-a-list"}
+            )
+        self.assertEqual(caught.exception.code, 400)
+
+        store = Store(self.path, seed=False)
+        try:
+            rows = store.utility_readings(meter_id)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0].uuid, "letometer-1")
+        finally:
+            store.close()
 
 
 if __name__ == "__main__":

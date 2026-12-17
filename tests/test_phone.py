@@ -11,7 +11,12 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from PySide6.QtWidgets import QApplication
 
 from contapy.theme import apply_theme
-from contapy.widgets.phone import ConnectPhoneDialog, pairing_uri, qr_pixmap
+from contapy.widgets.phone import (
+    ConnectPhoneDialog,
+    letometer_pairing_uri,
+    pairing_uri,
+    qr_pixmap,
+)
 
 
 class PairingTests(unittest.TestCase):
@@ -33,6 +38,26 @@ class PairingTests(unittest.TestCase):
                 "token": ["secret token"],
             },
         )
+
+    def test_letometer_pairing_uri_uses_its_own_scheme(self) -> None:
+        uri = letometer_pairing_uri(
+            "http://192.168.1.5:8787", "secret token"
+        )
+        parsed = urlparse(uri)
+        self.assertEqual(parsed.scheme, "letometer")
+        self.assertEqual(parsed.netloc, "connect")
+        self.assertEqual(parse_qs(parsed.query)["token"], ["secret token"])
+
+        dialog = ConnectPhoneDialog(
+            "http://192.168.1.5:8787",
+            "secret token",
+            running=True,
+            companion="LetoMeter",
+            scheme="letometer",
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.payload, uri)
+        self.assertIn("LetoMeter", dialog.windowTitle())
 
     def test_qr_pixmap_renders(self) -> None:
         pixmap = qr_pixmap(

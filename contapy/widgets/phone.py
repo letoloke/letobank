@@ -23,10 +23,15 @@ from ..branding import APP_NAME
 from ..theme import C, font, radius
 
 
-def pairing_uri(url: str, token: str) -> str:
+def pairing_uri(url: str, token: str, scheme: str = "letobankgo") -> str:
     """The deep link encoded in the pairing QR code."""
     query = urlencode({"url": url.strip(), "token": token.strip()})
-    return f"letobankgo://connect?{query}"
+    return f"{scheme}://connect?{query}"
+
+
+def letometer_pairing_uri(url: str, token: str) -> str:
+    """The deep link encoded in the LetoMeter pairing QR code."""
+    return pairing_uri(url, token, scheme="letometer")
 
 
 def qr_pixmap(text: str, size: int = 280) -> QPixmap | None:
@@ -65,14 +70,18 @@ class ConnectPhoneDialog(QDialog):
         token: str,
         *,
         running: bool = True,
+        companion: str = "LetoBank GO",
+        scheme: str = "letobankgo",
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
         self.url = url.strip()
         self.token = token.strip()
         self.running = running
-        self.payload = pairing_uri(self.url, self.token)
-        self.setWindowTitle("Connect LetoBank GO")
+        self.companion = companion
+        self.scheme = scheme
+        self.payload = pairing_uri(self.url, self.token, scheme=scheme)
+        self.setWindowTitle(f"Connect {companion}")
         self.setModal(True)
         self.setMinimumWidth(520)
 
@@ -80,13 +89,13 @@ class ConnectPhoneDialog(QDialog):
         root.setContentsMargins(22, 20, 22, 18)
         root.setSpacing(10)
 
-        heading = QLabel("Connect LetoBank GO")
+        heading = QLabel(f"Connect {self.companion}")
         heading.setFont(font(18, 600))
         root.addWidget(heading)
 
         subtitle = QLabel(
-            "Open LetoBank GO → Settings → Scan QR code and point the phone "
-            "at this code. Both devices must be on the same network."
+            f"Open {self.companion} → Settings → Scan QR code and point the "
+            "phone at this code. Both devices must be on the same network."
         )
         subtitle.setWordWrap(True)
         subtitle.setFont(font(13, 400))

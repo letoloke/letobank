@@ -292,6 +292,11 @@ class MainWindow(QMainWindow):
                 "Connect LetoBank GO (QR)…", self.show_connect_phone
             )
         )
+        tools_menu.addAction(
+            self._action(
+                "Connect LetoMeter (QR)…", self.show_connect_letometer
+            )
+        )
         tools_menu.addAction(self._action("Open Data Folder", self.open_data_folder))
         tools_menu.addSeparator()
         tools_menu.addAction(self.act_import)
@@ -655,6 +660,15 @@ class MainWindow(QMainWindow):
         self.store.session_go_ids.update(ids)
         self._record_activity(
             "Imported from LetoBank GO", f"{len(ids)} transaction(s)"
+        )
+        self.refresh_all()
+
+    def handle_meter_readings(self, reading_ids) -> None:
+        ids = [int(reading_id) for reading_id in reading_ids]
+        if not ids:
+            return
+        self._record_activity(
+            "Imported from LetoMeter", f"{len(ids)} reading(s)"
         )
         self.refresh_all()
 
@@ -1149,7 +1163,9 @@ class MainWindow(QMainWindow):
             self._record_activity("Updated payees")
             self.refresh_all()
 
-    def show_connect_phone(self) -> None:
+    def _show_connect_companion(
+        self, companion: str, scheme: str
+    ) -> None:
         server = getattr(self, "sync_server", None)
         if server is not None:
             url = server.url
@@ -1158,8 +1174,19 @@ class MainWindow(QMainWindow):
             url = f"http://{lan_ip()}:{sync_port()}"
             running = False
         ConnectPhoneDialog(
-            url, sync_token(), running=running, parent=self
+            url,
+            sync_token(),
+            running=running,
+            companion=companion,
+            scheme=scheme,
+            parent=self,
         ).exec()
+
+    def show_connect_phone(self) -> None:
+        self._show_connect_companion("LetoBank GO", "letobankgo")
+
+    def show_connect_letometer(self) -> None:
+        self._show_connect_companion("LetoMeter", "letometer")
 
     def open_data_folder(self) -> None:
         self._record_activity("Opened data folder")

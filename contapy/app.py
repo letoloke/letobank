@@ -51,6 +51,7 @@ class SyncNotifier(QObject):
     """Moves sync-server callbacks onto the Qt main thread."""
 
     ingested = Signal(list)
+    readings_ingested = Signal(list)
 
 
 
@@ -244,11 +245,13 @@ def main(argv: list[str] | None = None) -> int:
     if not args.screenshot and sync_enabled():
         notifier = SyncNotifier()
         notifier.ingested.connect(window.handle_go_import)
+        notifier.readings_ingested.connect(window.handle_meter_readings)
         server = SyncServer(
             store.path,
             sync_token(),
             port=sync_port(),
             on_ingest=notifier.ingested.emit,
+            on_readings_ingest=notifier.readings_ingested.emit,
         )
         window.sync_server = server
         if server.start() is None:
