@@ -58,7 +58,9 @@ from contapy.widgets.ledger import (
     matching_subset_ids,
     memo_probably_matches,
     one_to_one_match_ids,
+    payee_text_color,
     probable_duplicate_groups,
+    tags_text_color,
 )
 
 
@@ -123,6 +125,66 @@ class CategoryColorTests(unittest.TestCase):
         uncategorized = row(2, -10, voided=True)
         color = category_text_color(uncategorized, QColor("#ffffff"), False)
         self.assertEqual(color.name(), QColor(C.MUTED).name())
+
+
+class MissingFieldColorTests(unittest.TestCase):
+    def test_missing_payee_uses_red_letters(self) -> None:
+        missing = row(1, -10)
+        missing.payee = "   "
+        color = payee_text_color(missing, QColor("#ffffff"), False)
+        self.assertEqual(color.name(), QColor(C.RED_BAR).name())
+
+    def test_present_payee_keeps_the_normal_text_color(self) -> None:
+        present = row(1, -10)
+        present.payee = "Coffee shop"
+        color = payee_text_color(present, QColor("#ffffff"), False)
+        self.assertEqual(color.name(), "#ffffff")
+
+    def test_untagged_transaction_uses_red_letters(self) -> None:
+        untagged = row(1, -10)
+        untagged.tags = "  "
+        color = tags_text_color(untagged, QColor("#ffffff"), False)
+        self.assertEqual(color.name(), QColor(C.RED_BAR).name())
+
+    def test_tagged_transaction_keeps_the_normal_text_color(self) -> None:
+        tagged = row(1, -10)
+        tagged.tags = "coffee"
+        color = tags_text_color(tagged, QColor("#ffffff"), False)
+        self.assertEqual(color.name(), "#ffffff")
+
+    def test_transfer_target_label_counts_as_a_tag(self) -> None:
+        transfer = row(1, -10)
+        transfer.tags = ""
+        transfer.transfer_label = "Checking->Savings"
+        color = tags_text_color(transfer, QColor("#ffffff"), False)
+        self.assertEqual(color.name(), "#ffffff")
+
+    def test_selected_missing_fields_use_lighter_red(self) -> None:
+        missing = row(1, -10)
+        missing.payee = ""
+        missing.tags = ""
+        expected = QColor(C.RED_BAR).lighter(135).name()
+        self.assertEqual(
+            payee_text_color(missing, QColor("#ffffff"), True).name(),
+            expected,
+        )
+        self.assertEqual(
+            tags_text_color(missing, QColor("#ffffff"), True).name(),
+            expected,
+        )
+
+    def test_voided_missing_fields_stay_muted(self) -> None:
+        voided = row(1, -10, voided=True)
+        voided.payee = ""
+        voided.tags = ""
+        self.assertEqual(
+            payee_text_color(voided, QColor(C.MUTED_DARK), False).name(),
+            QColor(C.MUTED_DARK).name(),
+        )
+        self.assertEqual(
+            tags_text_color(voided, QColor(C.MUTED_DARK), False).name(),
+            QColor(C.MUTED_DARK).name(),
+        )
 
 
 class DisplayTagsTests(unittest.TestCase):

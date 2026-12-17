@@ -176,6 +176,11 @@ def display_tags(row: TransactionRow) -> str:
     return " ".join(kept)
 
 
+def _missing_field_color(selected: bool) -> QColor:
+    color = QColor(C.RED_BAR)
+    return color.lighter(135) if selected else color
+
+
 def category_text_color(
     row: TransactionRow, text_color: QColor, selected: bool
 ) -> QColor:
@@ -185,8 +190,25 @@ def category_text_color(
         return color.lighter(135) if selected else color
     if row.category_id is not None:
         return text_color
-    color = QColor(C.RED_BAR)
-    return color.lighter(135) if selected else color
+    return _missing_field_color(selected)
+
+
+def payee_text_color(
+    row: TransactionRow, text_color: QColor, selected: bool
+) -> QColor:
+    """Paint missing-payee transactions red like uncategorized rows."""
+    if row.voided or row.payee.strip():
+        return text_color
+    return _missing_field_color(selected)
+
+
+def tags_text_color(
+    row: TransactionRow, text_color: QColor, selected: bool
+) -> QColor:
+    """Paint untagged transactions red like uncategorized rows."""
+    if row.voided or display_tags(row).strip():
+        return text_color
+    return _missing_field_color(selected)
 
 
 @dataclass(slots=True)
@@ -718,6 +740,8 @@ class LedgerDelegate(QStyledItemDelegate):
             text_color = QColor(C.MUTED_DARK)
             muted = QColor(C.MUTED_DARK)
         category_color = category_text_color(row, text_color, selected)
+        payee_color = payee_text_color(row, text_color, selected)
+        tags_color = tags_text_color(row, muted, selected)
 
         if row.is_split_child:
             child_text = (
@@ -846,7 +870,7 @@ class LedgerDelegate(QStyledItemDelegate):
                 text_pad,
                 row.payee,
                 self._payee_font,
-                text_color,
+                payee_color,
                 right_pad=pad,
             )
         elif col == CATEGORY:
@@ -863,7 +887,12 @@ class LedgerDelegate(QStyledItemDelegate):
                 )
         elif col == TAGS:
             self._text(
-                painter, rect, pad, display_tags(row), self._small_font, muted
+                painter,
+                rect,
+                pad,
+                display_tags(row),
+                self._small_font,
+                tags_color,
             )
         elif col == SOURCE:
             self._text(painter, rect, pad, row.source, self._small_font, muted)
