@@ -162,6 +162,10 @@ def ledger_date(iso: str) -> str:
     return format_date(iso)
 
 
+MISSING_PAYEE_TEXT = "(no payee)"
+UNTAGGED_TEXT = "Untagged"
+
+
 def display_tags(row: TransactionRow) -> str:
     """Stored tags plus a derived ``source->target`` label for transfers."""
     tags = row.tags.strip()
@@ -174,6 +178,17 @@ def display_tags(row: TransactionRow) -> str:
     ]
     kept.append(row.transfer_label)
     return " ".join(kept)
+
+
+def display_payee(row: TransactionRow) -> str:
+    """Show a visible marker when a transaction has no payee."""
+    return row.payee if row.payee.strip() else MISSING_PAYEE_TEXT
+
+
+def display_tags_label(row: TransactionRow) -> str:
+    """Show a visible marker when a transaction has no tags."""
+    tags = display_tags(row)
+    return tags if tags.strip() else UNTAGGED_TEXT
 
 
 def _missing_field_color(selected: bool) -> QColor:
@@ -581,7 +596,7 @@ class LedgerModel(QAbstractTableModel):
                 if col == CATEGORY:
                     return row.category_name
                 if col == TAGS:
-                    return display_tags(row)
+                    return display_tags_label(row)
                 if col == SOURCE:
                     return row.source
                 if col == NUMBER:
@@ -610,11 +625,11 @@ class LedgerModel(QAbstractTableModel):
             if col == DATE:
                 return ledger_date(row.date)
             if col == PAYEE:
-                return row.payee
+                return display_payee(row)
             if col == CATEGORY:
                 return row.category_name
             if col == TAGS:
-                return display_tags(row)
+                return display_tags_label(row)
             if col == SOURCE:
                 return row.source
             if col == NUMBER:
@@ -868,7 +883,7 @@ class LedgerDelegate(QStyledItemDelegate):
                 painter,
                 rect,
                 text_pad,
-                row.payee,
+                display_payee(row),
                 self._payee_font,
                 payee_color,
                 right_pad=pad,
@@ -890,7 +905,7 @@ class LedgerDelegate(QStyledItemDelegate):
                 painter,
                 rect,
                 pad,
-                display_tags(row),
+                display_tags_label(row),
                 self._small_font,
                 tags_color,
             )

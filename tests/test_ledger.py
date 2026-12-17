@@ -53,7 +53,9 @@ from contapy.widgets.ledger import (
     ProbableDuplicatesDialog,
     category_text_color,
     date_bounds,
+    display_payee,
     display_tags,
+    display_tags_label,
     exact_amount_ids,
     matching_subset_ids,
     memo_probably_matches,
@@ -185,6 +187,39 @@ class MissingFieldColorTests(unittest.TestCase):
             tags_text_color(voided, QColor(C.MUTED_DARK), False).name(),
             QColor(C.MUTED_DARK).name(),
         )
+
+
+class MissingFieldLabelTests(unittest.TestCase):
+    def test_missing_payee_label_is_visible(self) -> None:
+        missing = row(1, -10)
+        missing.payee = "   "
+        self.assertEqual(display_payee(missing), "(no payee)")
+        self.assertEqual(display_payee(row(2, -10)), "Payee")
+
+    def test_untagged_label_is_visible_but_transfer_label_still_counts(self) -> None:
+        untagged = row(1, -10)
+        untagged.tags = ""
+        self.assertEqual(display_tags_label(untagged), "Untagged")
+        untagged.tags = "coffee"
+        self.assertEqual(display_tags_label(untagged), "coffee")
+        untagged.tags = ""
+        untagged.transfer_label = "Checking->Savings"
+        self.assertEqual(display_tags_label(untagged), "Checking->Savings")
+
+    def test_ledger_model_exposes_the_placeholders(self) -> None:
+        missing = row(1, -10)
+        missing.payee = ""
+        missing.tags = ""
+        model = LedgerModel()
+        model.set_rows([missing])
+        payee = model.data(
+            model.index(0, PAYEE), Qt.ItemDataRole.DisplayRole
+        )
+        tags = model.data(
+            model.index(0, TAGS), Qt.ItemDataRole.DisplayRole
+        )
+        self.assertEqual(payee, "(no payee)")
+        self.assertEqual(tags, "Untagged")
 
 
 class DisplayTagsTests(unittest.TestCase):
