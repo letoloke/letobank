@@ -92,9 +92,8 @@ from .statement_match import (
 )
 from .toast import Toast
 
-ROWS = 12
+ROWS = 11
 (
-    FLAG,
     DATE,
     PAYEE,
     CATEGORY,
@@ -108,7 +107,6 @@ ROWS = 12
     MEMO,
 ) = range(ROWS)
 HEADERS = (
-    "Flag",
     "Date",
     "Payee",
     "Category",
@@ -122,7 +120,6 @@ HEADERS = (
     "Memo",
 )
 COLUMN_KEYS = (
-    "flag",
     "date",
     "payee",
     "category",
@@ -838,15 +835,7 @@ class LedgerDelegate(QStyledItemDelegate):
             painter.restore()
             return
 
-        if col == FLAG:
-            if row.flagged:
-                draw_flag(
-                    painter,
-                    QRectF(rect.left() + rect.width() / 2 - 7, rect.top() + 7, 14, 13),
-                    QColor(C.WARNING),
-                    1.4,
-                )
-        elif col == DATE:
+        if col == DATE:
             self._text(painter, rect, pad, ledger_date(row.date), self._small_font, muted)
         elif col == PAYEE:
             text_pad = pad
@@ -930,6 +919,14 @@ class LedgerDelegate(QStyledItemDelegate):
                 x += 18
             if row.remind and not row.voided:
                 draw_bell(painter, QRectF(x, rect.top() + 7, 14, 14), QColor(C.WARNING))
+                x += 18
+            if row.flagged:
+                draw_flag(
+                    painter,
+                    QRectF(x, rect.top() + 7, 14, 13),
+                    QColor(C.WARNING),
+                    1.4,
+                )
         elif col == EXPENSE:
             if row.amount < 0 or (combined and row.amount > 0):
                 if row.voided and not selected:
@@ -2085,8 +2082,6 @@ class LedgerWindow(QMainWindow):
         header.setSortIndicator(DATE, self._sort_order)
         header.sectionPressed.connect(self._remember_sort_selection)
         header.sectionClicked.connect(self._header_clicked)
-        header.setSectionResizeMode(FLAG, QHeaderView.ResizeMode.Fixed)
-        header.resizeSection(FLAG, 30)
         header.setSectionResizeMode(DATE, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(DATE, 112)
         header.setSectionResizeMode(PAYEE, QHeaderView.ResizeMode.Interactive)
@@ -2100,7 +2095,7 @@ class LedgerWindow(QMainWindow):
         header.setSectionResizeMode(NUMBER, QHeaderView.ResizeMode.Interactive)
         header.resizeSection(NUMBER, 110)
         header.setSectionResizeMode(STATUS, QHeaderView.ResizeMode.Fixed)
-        header.resizeSection(STATUS, 64)
+        header.resizeSection(STATUS, 80)
         header.setSectionResizeMode(EXPENSE, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(EXPENSE, 104)
         header.setSectionResizeMode(INCOME, QHeaderView.ResizeMode.Fixed)
@@ -2441,9 +2436,7 @@ class LedgerWindow(QMainWindow):
 
     def _sort_key(self, row: TransactionRow):
         column = self._sort_column
-        if column == FLAG:
-            primary = 1 if row.flagged else 0
-        elif column == DATE:
+        if column == DATE:
             primary = row.date
         elif column == PAYEE:
             primary = row.payee.casefold()

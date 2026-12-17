@@ -38,6 +38,7 @@ from contapy.theme import C
 from contapy.widgets.dialogs import BulkEditDialog, DateRangeDialog
 from contapy.widgets.ledger import (
     ACTION_HISTORY_LIMIT,
+    COLUMN_KEYS,
     CUSTOM_RANGE,
     EXPENSE,
     HEADERS,
@@ -45,6 +46,7 @@ from contapy.widgets.ledger import (
     NUMBER,
     PAYEE,
     SOURCE,
+    STATUS,
     TAGS,
     LedgerActionHistoryDialog,
     LedgerModel,
@@ -80,6 +82,32 @@ def row(row_id: int, amount: float, voided: bool = False) -> TransactionRow:
         amount=amount,
         voided=voided,
     )
+
+
+class StatusColumnTests(unittest.TestCase):
+    def test_flag_shares_the_status_column(self) -> None:
+        self.assertNotIn("Flag", HEADERS)
+        self.assertNotIn("flag", COLUMN_KEYS)
+        self.assertEqual(HEADERS[STATUS], "Status")
+        self.assertEqual(COLUMN_KEYS[STATUS], "status")
+        self.assertEqual(len(HEADERS), len(COLUMN_KEYS))
+
+    def test_status_sort_orders_flag_below_remind(self) -> None:
+        window = LedgerWindow.__new__(LedgerWindow)
+        remind = row(1, -10)
+        remind.cleared = False
+        remind.remind = True
+        flagged = row(2, -10)
+        flagged.cleared = False
+        flagged.flagged = True
+        plain = row(3, -10)
+        plain.cleared = False
+        self.assertLess(
+            window._status_rank(remind), window._status_rank(flagged)
+        )
+        self.assertLess(
+            window._status_rank(flagged), window._status_rank(plain)
+        )
 
 
 class DateBoundsTests(unittest.TestCase):
