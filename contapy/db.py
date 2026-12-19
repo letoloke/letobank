@@ -830,6 +830,17 @@ class DataStore:
             self.conn.execute(
                 "ALTER TABLE templates ADD COLUMN status TEXT NOT NULL DEFAULT ''"
             )
+        rule_columns = {
+            row[1] for row in self.conn.execute("PRAGMA table_info(rules)")
+        }
+        if "assign_memo" in rule_columns:
+            # The memo is the primary duplicate-detection field; legacy rule
+            # memo assignments are retired so stored rows keep their original
+            # bank descriptions.
+            self.conn.execute(
+                "UPDATE rules SET assign_memo='', memo_overwrite=0 "
+                "WHERE assign_memo <> '' OR memo_overwrite <> 0"
+            )
         if "tags_mode" not in template_columns:
             self.conn.execute(
                 "ALTER TABLE templates ADD COLUMN tags_mode TEXT NOT NULL "
@@ -5239,8 +5250,7 @@ class DataStore:
             draft.payment = rule.assign_payment
         if rule.assign_tags and (rule.tags_overwrite or not draft.tags.strip()):
             draft.tags = rule.assign_tags
-        if rule.assign_memo and (rule.memo_overwrite or not draft.memo.strip()):
-            draft.memo = rule.assign_memo
+        # Rules intentionally never change the memo: it identifies duplicates.
 
     def apply_rules(self, draft: TransactionDraft) -> TransactionDraft:
         """Run every enabled rule against a new transaction and assign fields.

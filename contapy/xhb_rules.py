@@ -15,9 +15,9 @@ HomeBank's matching semantics are preserved:
 * The ``DOPAY``/``DOCAT``/``DOMOD``/``DOTAG`` flags assign only when the field is
   still empty; the matching ``OVW*`` flags replace the existing value.
 
-HomeBank's per-rule ``notes`` text has no matching flag; it is imported as a
-ContaPy Notes assignment so the note is actually written to matched
-transactions. HomeBank itself stores it without applying it.
+HomeBank's per-rule ``notes`` text has no matching flag; it is kept as the
+rule name/label. Rules never change a transaction's memo in LetoBank because
+the memo is the primary duplicate-detection key.
 """
 
 from __future__ import annotations
@@ -242,8 +242,6 @@ def _signature(rule: Rule, category_label: str) -> tuple[object, ...]:
         rule.payment_overwrite,
         rule.assign_tags,
         rule.tags_overwrite,
-        rule.assign_memo,
-        rule.memo_overwrite,
     )
 
 
@@ -333,16 +331,15 @@ def import_xhb_rules(store: DataStore, path: str | Path) -> XhbImportResult:
         if flags & (ASGF_DOTAG | ASGF_OVWTAG):
             assign_tags = assignment.tags
 
-        # ``notes`` has no HomeBank flag; it is a note shown on the rule. Map it
-        # to ContaPy's Notes assignment so matched transactions receive it.
-        assign_memo = assignment.notes
-
-        if not (assign_payee or category_key or assign_payment or assign_tags or assign_memo):
+        # ``notes`` has no HomeBank matching flag and is never applied to the
+        # transaction memo; keep it as the imported rule's label instead.
+        if not (assign_payee or category_key or assign_payment or assign_tags):
             result.skipped += 1
             result.warnings.append(f"{describe(assignment)}: no usable assignment.")
             continue
 
         candidate = Rule(
+            name=assignment.notes.strip(),
             search=search,
             match_memo=not match_payee,
             match_payee=match_payee,
@@ -359,8 +356,8 @@ def import_xhb_rules(store: DataStore, path: str | Path) -> XhbImportResult:
             payment_overwrite=bool(flags & ASGF_OVWMOD),
             assign_tags=assign_tags,
             tags_overwrite=bool(flags & ASGF_OVWTAG),
-            assign_memo=assign_memo,
-            memo_overwrite=bool(assign_memo),
+            assign_memo="",
+            memo_overwrite=False,
         )
 
         signature = _signature(candidate, category_label)

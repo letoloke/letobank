@@ -100,11 +100,12 @@ class XhbRulesImportTests(unittest.TestCase):
         self.assertTrue(acme.amount_and)
 
         # DOMOD/DOTAG map payment modes and space-separated tag names; notes
-        # become an overwriting Notes assignment.
+        # become the rule label and never rewrite transaction memos.
         self.assertEqual(store_rule.assign_payment, "Debit card")
         self.assertEqual(store_rule.assign_tags, "food")
-        self.assertEqual(store_rule.assign_memo, "Weekly shop")
-        self.assertTrue(store_rule.memo_overwrite)
+        self.assertEqual(store_rule.name, "Weekly shop")
+        self.assertEqual(store_rule.assign_memo, "")
+        self.assertFalse(store_rule.memo_overwrite)
         self.assertFalse(store_rule.tags_overwrite)
 
     def test_imported_rules_apply_to_new_transactions(self) -> None:
@@ -127,7 +128,7 @@ class XhbRulesImportTests(unittest.TestCase):
         self.assertEqual(exact.payee, "Corner Store")
         self.assertEqual(exact.payment, "Debit card")
         self.assertEqual(exact.tags, "food")
-        self.assertEqual(exact.memo, "Weekly shop")
+        self.assertEqual(exact.memo, "STORE")
 
         # Payee-field rule also needs the matching amount.
         too_large = self.store.apply_rules(self.draft(payee="Acme", amount=-120))

@@ -470,6 +470,11 @@ class Rule:
 
     def validate(self) -> None:
         """Raise ``ValueError`` for a condition or assignment that cannot work."""
+        if self.assign_memo.strip():
+            raise ValueError(
+                "Rules cannot change the memo: the memo identifies duplicate "
+                "transactions."
+            )
         conditions = self.effective_conditions()
         if not conditions:
             raise ValueError("Add at least one condition.")

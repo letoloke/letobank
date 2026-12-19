@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListView,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
@@ -131,6 +132,7 @@ class _AssignmentFieldsMixin:
         memo_modes: bool = False,
         show_status: bool = False,
         tags_modes: bool = False,
+        memo_allowed: bool = True,
     ) -> None:
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
@@ -217,27 +219,45 @@ class _AssignmentFieldsMixin:
             grid.addWidget(self.status_combo, notes_row, 1, 1, 2)
             notes_row += 1
 
-        self.memo_edit = QLineEdit()
-        if memo_modes:
-            self.memo_edit.setPlaceholderText(
-                "Note to fill, append or replace"
+        if not memo_allowed and not memo_modes:
+            locked = QLabel(
+                "Locked — rules never change the memo because it identifies "
+                "duplicate transactions."
             )
-            self.memo_mode = QComboBox()
-            self.memo_mode.addItem("Fill empty", "empty")
-            self.memo_mode.addItem("Append", "append")
-            self.memo_mode.addItem("Overwrite", "overwrite")
-            self.memo_mode.setFixedWidth(128)
-            self._assignment_row(
-                grid, notes_row, "Notes", self.memo_edit, self.memo_mode
-            )
+            locked.setWordWrap(True)
+            locked.setFont(font(12, 400))
+            locked.setStyleSheet(f"color:{C.MUTED};")
+            grid.addWidget(_label("Notes"), notes_row, 0)
+            grid.addWidget(locked, notes_row, 1, 1, 2)
         else:
-            self.memo_edit.setPlaceholderText("Default note added to the memo")
-            self.memo_overwrite = _overwrite_check(
-                "Replace the existing memo instead of only filling an empty one."
-            )
-            self._assignment_row(
-                grid, notes_row, "Notes", self.memo_edit, self.memo_overwrite
-            )
+            self.memo_edit = QLineEdit()
+            if memo_modes:
+                self.memo_edit.setPlaceholderText(
+                    "Note to fill, append or replace"
+                )
+                self.memo_mode = QComboBox()
+                self.memo_mode.addItem("Fill empty", "empty")
+                self.memo_mode.addItem("Append", "append")
+                self.memo_mode.addItem("Overwrite", "overwrite")
+                self.memo_mode.setFixedWidth(128)
+                self._assignment_row(
+                    grid, notes_row, "Notes", self.memo_edit, self.memo_mode
+                )
+            else:
+                self.memo_edit.setPlaceholderText(
+                    "Default note added to the memo"
+                )
+                self.memo_overwrite = _overwrite_check(
+                    "Replace the existing memo instead of only filling an "
+                    "empty one."
+                )
+                self._assignment_row(
+                    grid,
+                    notes_row,
+                    "Notes",
+                    self.memo_edit,
+                    self.memo_overwrite,
+                )
 
         layout.addLayout(grid)
 
@@ -486,7 +506,7 @@ class RuleDialog(_AssignmentFieldsMixin, QDialog):
             "Overwrite forces the value; otherwise a field is only filled when empty.",
             self,
         )
-        self._build_assignments(assignments_layout)
+        self._build_assignments(assignments_layout, memo_allowed=False)
         root.addWidget(assignments)
 
         buttons = QDialogButtonBox()
@@ -620,8 +640,9 @@ class RuleDialog(_AssignmentFieldsMixin, QDialog):
         self.payment_overwrite.setChecked(rule.payment_overwrite)
         self.tags_combo.setEditText(rule.assign_tags)
         self.tags_overwrite.setChecked(rule.tags_overwrite)
-        self.memo_edit.setText(rule.assign_memo)
-        self.memo_overwrite.setChecked(rule.memo_overwrite)
+        if hasattr(self, "memo_edit"):
+            self.memo_edit.setText(rule.assign_memo)
+            self.memo_overwrite.setChecked(rule.memo_overwrite)
 
     def values(self) -> Rule:
         """Build the rule from the current form values."""
@@ -654,8 +675,8 @@ class RuleDialog(_AssignmentFieldsMixin, QDialog):
             payment_overwrite=self.payment_overwrite.isChecked(),
             assign_tags=self.tags_combo.resolved_text(),
             tags_overwrite=self.tags_overwrite.isChecked(),
-            assign_memo=self.memo_edit.text().strip(),
-            memo_overwrite=self.memo_overwrite.isChecked(),
+            assign_memo="",
+            memo_overwrite=False,
         )
         if not rule.name:
             if len(conditions) == 1:
@@ -1394,7 +1415,7 @@ class RulesDialog(QDialog):
         self.changed = False
         self.setWindowTitle("Rules")
         self.setModal(True)
-        self.setMinimumSize(560, 500)
+        self.setMinimumSize(620, 520)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 16)
@@ -1433,10 +1454,28 @@ class RulesDialog(QDialog):
 
         self.listing = QListWidget()
         self.listing.setFont(font(13, 400))
-        self.listing.setSpacing(2)
+        self.listing.setSpacing(4)
+        self.listing.setWordWrap(True)
+        self.listing.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.listing.setResizeMode(QListView.ResizeMode.Adjust)
         self.listing.itemDoubleClicked.connect(lambda _item: self.edit_rule())
         self.listing.itemChanged.connect(self._item_toggled)
+        self.listing.currentItemChanged.connect(
+            lambda *_args: self._update_fields_label()
+        )
         root.addWidget(self.listing, 1)
+
+        self.fields_label = QLabel(
+            "Select a rule to see the fields it modifies."
+        )
+        self.fields_label.setWordWrap(True)
+        self.fields_label.setFont(font(12, 400))
+        self.fields_label.setStyleSheet(
+            f"color:{C.TEXT_SOFT}; background:{C.PANEL};"
+            f" border:1px solid {C.BORDER_SOFT}; border-radius:{radius(4)};"
+            " padding:7px;"
+        )
+        root.addWidget(self.fields_label)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -1510,6 +1549,7 @@ class RulesDialog(QDialog):
                 continue
             item = QListWidgetItem(summary)
             item.setData(Qt.ItemDataRole.UserRole, rule.id)
+            item.setToolTip(summary)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(
                 Qt.CheckState.Checked if rule.enabled else Qt.CheckState.Unchecked
@@ -1520,6 +1560,7 @@ class RulesDialog(QDialog):
                 self.listing.setCurrentItem(item)
         self.listing.blockSignals(False)
         self._update_buttons()
+        self._update_fields_label()
 
     @staticmethod
     def _condition_summary(condition: RuleCondition) -> str:
@@ -1541,6 +1582,49 @@ class RulesDialog(QDialog):
             return joiner.join(parts)
         return " · ".join(parts)
 
+    @staticmethod
+    def _assignment_mode(overwrite: bool) -> str:
+        return "overwrite" if overwrite else "fill empty"
+
+    def _assignment_parts(self, rule: Rule) -> list[str]:
+        parts: list[str] = []
+        if rule.assign_payee:
+            parts.append(
+                f"Payee → {rule.assign_payee} "
+                f"({self._assignment_mode(rule.payee_overwrite)})"
+            )
+        if rule.category_id is not None:
+            category = self.store.category(rule.category_id)
+            if category is not None:
+                parts.append(
+                    f"Category → {category.full_name} "
+                    f"({self._assignment_mode(rule.category_overwrite)})"
+                )
+        if rule.assign_payment:
+            parts.append(
+                f"Payment → {rule.assign_payment} "
+                f"({self._assignment_mode(rule.payment_overwrite)})"
+            )
+        if rule.assign_tags:
+            parts.append(
+                f"Tags → {rule.assign_tags} "
+                f"({self._assignment_mode(rule.tags_overwrite)})"
+            )
+        return parts
+
+    @staticmethod
+    def _modified_fields(rule: Rule) -> list[str]:
+        fields: list[str] = []
+        if rule.assign_payee:
+            fields.append("Payee")
+        if rule.category_id is not None:
+            fields.append("Category")
+        if rule.assign_payment:
+            fields.append("Payment")
+        if rule.assign_tags:
+            fields.append("Tags")
+        return fields
+
     def _summary(self, rule: Rule) -> str:
         conditions = rule.effective_conditions()
         if len(conditions) == 1:
@@ -1551,22 +1635,40 @@ class RulesDialog(QDialog):
                 f"({self._condition_summary(item)})"
                 for item in conditions
             )
-        targets = []
-        if rule.assign_payee:
-            targets.append(f"Payee → {rule.assign_payee}")
-        if rule.category_id is not None:
-            category = self.store.category(rule.category_id)
-            if category is not None:
-                targets.append(f"Category → {category.full_name}")
-        if rule.assign_payment:
-            targets.append(f"Payment → {rule.assign_payment}")
-        if rule.assign_tags:
-            targets.append(f"Tags → {rule.assign_tags}")
-        if rule.assign_memo:
-            targets.append(f"Notes → {rule.assign_memo}")
-        assigned = " · ".join(targets) if targets else "No assignments"
+        targets = self._assignment_parts(rule)
         name = f"{rule.name} — " if rule.name else ""
-        return f"{name}{condition}\n{assigned}"
+        lines = [f"{name}{condition}"]
+        if not targets:
+            lines.append("No assignments")
+            return "\n".join(lines)
+        chunks = [
+            " · ".join(targets[index : index + 2])
+            for index in range(0, len(targets), 2)
+        ]
+        lines.append(f"Modifies: {chunks[0]}")
+        lines.extend(chunks[1:])
+        return "\n".join(lines)
+
+    def _update_fields_label(self) -> None:
+        if not hasattr(self, "fields_label"):
+            return
+        rule_id = self._current_id()
+        rule = self.store.rule(rule_id) if rule_id is not None else None
+        if rule is None:
+            self.fields_label.setText(
+                "Select a rule to see the fields it modifies."
+            )
+            return
+        fields = self._modified_fields(rule)
+        if not fields:
+            self.fields_label.setText(
+                "Fields modified: none — this rule has no assignments."
+            )
+            return
+        parts = self._assignment_parts(rule)
+        self.fields_label.setText(
+            "Fields modified: " + ", ".join(fields) + "\n" + "\n".join(parts)
+        )
 
     def _current_id(self) -> int | None:
         item = self.listing.currentItem()

@@ -13,7 +13,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox
 
 from contapy.db import DataStore
 from contapy.models import (
@@ -249,6 +249,53 @@ class RuleStoreTests(unittest.TestCase):
             Rule(search="x", match_memo=False, match_payee=False).validate()
         Rule(amount_enabled=True, amount=10).validate()
 
+    def test_rules_cannot_modify_memo_and_legacy_values_are_cleared(self) -> None:
+        memo_rule = Rule(
+            search="alma",
+            match_memo=True,
+            assign_payee="Miguel",
+            assign_memo="Rewritten memo",
+            memo_overwrite=True,
+        )
+        with self.assertRaises(ValueError):
+            memo_rule.validate()
+        with self.assertRaises(ValueError):
+            self.store.add_rule(memo_rule)
+
+        rule_id = self.store.add_rule(
+            Rule(
+                search="alma",
+                match_memo=True,
+                assign_payee="Miguel",
+            )
+        )
+        # Simulate a legacy database row written before memo assignments
+        # were forbidden.
+        self.store.conn.execute(
+            "UPDATE rules SET assign_memo=?, memo_overwrite=1 WHERE id=?",
+            ("Rewritten memo", rule_id),
+        )
+        self.store.conn.commit()
+        self.store.close()
+        self.store = DataStore(self.store.path, seed=False)
+        migrated = self.store.rule(rule_id)
+        assert migrated is not None
+        self.assertEqual(migrated.assign_memo, "")
+        self.assertFalse(migrated.memo_overwrite)
+
+        draft = self.draft(memo="ALMA ROSA MARTINEZ FITZ")
+        self.store._apply_rule(
+            Rule(
+                search="alma",
+                assign_payee="Miguel",
+                assign_memo="Should not apply",
+                memo_overwrite=True,
+            ),
+            draft,
+        )
+        self.assertEqual(draft.payee, "Miguel")
+        self.assertEqual(draft.memo, "ALMA ROSA MARTINEZ FITZ")
+
     # ------------------------------------------------------------- storage
     def test_rules_round_trip_in_order_and_toggle(self) -> None:
         first = Rule(
@@ -257,7 +304,7 @@ class RuleStoreTests(unittest.TestCase):
             match_memo=True,
             assign_payee="Café",
             payee_overwrite=True,
-            assign_memo="Morning",
+            assign_tags="coffee",
         )
         second = Rule(
             name="Bills",
@@ -274,7 +321,7 @@ class RuleStoreTests(unittest.TestCase):
         loaded = rules[0]
         self.assertEqual(loaded.name, "Coffee")
         self.assertTrue(loaded.payee_overwrite)
-        self.assertEqual(loaded.assign_memo, "Morning")
+        self.assertEqual(loaded.assign_tags, "coffee")
         self.assertEqual(rules[1].category_id, self.expense)
 
         self.store.set_rule_enabled(first_id, False)
@@ -307,7 +354,6 @@ class RuleStoreTests(unittest.TestCase):
                 category_id=self.other,
                 assign_payment="Cash",
                 assign_tags="morning",
-                assign_memo="Rule note",
             )
         )
         filled = self.store.apply_rules(self.draft(memo="coffee"))
@@ -315,18 +361,7 @@ class RuleStoreTests(unittest.TestCase):
         self.assertEqual(filled.category_id, self.other)
         self.assertEqual(filled.payment, "Cash")
         self.assertEqual(filled.tags, "morning")
-        # The memo supplied the match, so it is not empty and stays untouched.
         self.assertEqual(filled.memo, "coffee")
-
-        self.store.add_rule(
-            Rule(
-                search="shop",
-                match_payee=True,
-                assign_memo="Rule note",
-            )
-        )
-        noted = self.store.apply_rules(self.draft(payee="Corner shop"))
-        self.assertEqual(noted.memo, "Rule note")
 
         kept = self.store.apply_rules(
             self.draft(
@@ -356,8 +391,6 @@ class RuleStoreTests(unittest.TestCase):
                 payment_overwrite=True,
                 assign_tags="morning",
                 tags_overwrite=True,
-                assign_memo="Rule note",
-                memo_overwrite=True,
             )
         )
         changed = self.store.apply_rules(
@@ -373,7 +406,7 @@ class RuleStoreTests(unittest.TestCase):
         self.assertEqual(changed.category_id, self.other)
         self.assertEqual(changed.payment, "Cash")
         self.assertEqual(changed.tags, "morning")
-        self.assertEqual(changed.memo, "Rule note")
+        self.assertEqual(changed.memo, "coffee with friends")
 
     def test_later_rules_win_and_disabled_rules_are_skipped(self) -> None:
         self.store.add_rule(
@@ -544,8 +577,14 @@ class RuleDialogTests(unittest.TestCase):
         self.assertEqual(built.amount, -100)
         self.assertEqual(built.category_id, self.category)
         self.assertEqual(built.assign_payment, "Cash")
-        self.assertEqual(built.assign_memo, "Imported")
-        self.assertTrue(built.memo_overwrite)
+        # Legacy memo assignments are ignored; rules can no longer edit it.
+        self.assertEqual(built.assign_memo, "")
+        self.assertFalse(built.memo_overwrite)
+        self.assertFalse(hasattr(dialog, "memo_edit"))
+        labels = [label.text() for label in dialog.findChildren(QLabel)]
+        self.assertTrue(
+            any("rules never change the memo" in text for text in labels)
+        )
 
     def test_dialog_adds_and_removes_conditions(self) -> None:
         dialog = RuleDialog(self.store)
@@ -683,6 +722,43 @@ class RuleDialogTests(unittest.TestCase):
         self.assertIn("tea", text)
         self.assertIn(" OR ", text)
         self.assertIn("Payee → Café", text)
+
+    def test_manager_summary_shows_all_modified_fields(self) -> None:
+        self.store.add_rule(
+            Rule(
+                name="All fields",
+                search="coffee",
+                match_memo=True,
+                assign_payee="Café",
+                payee_overwrite=True,
+                category_id=self.category,
+                assign_payment="Cash",
+                assign_tags="food",
+            )
+        )
+        dialog = RulesDialog(self.store)
+        self.addCleanup(dialog.deleteLater)
+        item = dialog.listing.item(0)
+        text = item.text()
+        self.assertTrue(dialog.listing.wordWrap())
+        for expected in (
+            "Modifies:",
+            "Payee → Café (overwrite)",
+            "Category → Food : Coffee (fill empty)",
+            "Payment → Cash (fill empty)",
+            "Tags → food (fill empty)",
+        ):
+            self.assertIn(expected, text)
+        self.assertNotIn("Notes →", text)
+        self.assertEqual(item.toolTip(), text)
+
+        dialog.listing.setCurrentRow(0)
+        self.assertIn(
+            "Fields modified: Payee, Category, Payment, Tags",
+            dialog.fields_label.text(),
+        )
+        self.assertIn("Payee → Café (overwrite)", dialog.fields_label.text())
+        self.assertIn("Payment → Cash (fill empty)", dialog.fields_label.text())
 
     def test_manager_lists_and_toggles_rules(self) -> None:
         rule_id = self.store.add_rule(
