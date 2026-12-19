@@ -40,7 +40,7 @@ from ..db import (
     import_amount_key,
     import_fingerprint,
 )
-from ..models import Account
+from ..models import Account, TransactionDraft
 from ..money import money
 from ..theme import C, font, radius
 
@@ -280,6 +280,7 @@ class CsvImportDialog(QDialog):
             "Run the rules from Manage → Rules… on every imported transaction. "
             "Uncheck to import the rows exactly as they appear in the file."
         )
+        self.rules_check.toggled.connect(self._refresh_preview)
         rules_row.addWidget(self.rules_check)
         rules_hint = QLabel(
             "Matching rules can fill payee, category, payment, tags and notes."
@@ -555,10 +556,6 @@ class CsvImportDialog(QDialog):
                 stored_amount = -amount
             is_duplicate = False
             if account_id is not None:
-                key = import_fingerprint(
-                    account_id, date_text, stored_amount, memo, payee
-                )
-                is_duplicate = key in existing
                 account = accounts_by_id.get(account_id)
                 try:
                     target_day = date.fromisoformat(date_text)
@@ -570,37 +567,34 @@ class CsvImportDialog(QDialog):
                     and account.duplicate_window_enabled
                     else 0
                 )
-                if (
-                    not is_duplicate
-                    and window_days > 0
-                    and target_day is not None
-                ):
-                    window_key = import_amount_key(
-                        account_id, stored_amount, memo, payee
+
+                def matches_existing(
+                    candidate_payee: str,
+                    candidate_memo: str,
+                    *,
+                    existing_index=existing,
+                    window_index=window_dates,
+                    memo_index=memo_dates,
+                ) -> bool:
+                    key = import_fingerprint(
+                        account_id,
+                        date_text,
+                        stored_amount,
+                        candidate_memo,
+                        candidate_payee,
                     )
-                    for existing_date in window_dates.get(window_key, ()):
-                        try:
-                            existing_day = date.fromisoformat(
-                                existing_date
-                            )
-                        except (TypeError, ValueError):
-                            continue
-                        if (
-                            abs((target_day - existing_day).days)
-                            <= window_days
+                    if key in existing_index:
+                        return True
+                    if window_days > 0 and target_day is not None:
+                        window_key = import_amount_key(
+                            account_id,
+                            stored_amount,
+                            candidate_memo,
+                            candidate_payee,
+                        )
+                        for existing_date in window_index.get(
+                            window_key, ()
                         ):
-                            is_duplicate = True
-                            break
-                if not is_duplicate and memo.strip():
-                    for existing_memo, existing_date in memo_dates.get(
-                        (account_id, round(stored_amount, 2)), ()
-                    ):
-                        if not duplicate_memos_match(memo, existing_memo):
-                            continue
-                        if existing_date == date_text:
-                            is_duplicate = True
-                            break
-                        if window_days > 0 and target_day is not None:
                             try:
                                 existing_day = date.fromisoformat(
                                     existing_date
@@ -611,8 +605,54 @@ class CsvImportDialog(QDialog):
                                 abs((target_day - existing_day).days)
                                 <= window_days
                             ):
-                                is_duplicate = True
-                                break
+                                return True
+                    if candidate_memo.strip():
+                        for existing_memo, existing_date in memo_index.get(
+                            (account_id, round(stored_amount, 2)), ()
+                        ):
+                            if not duplicate_memos_match(
+                                candidate_memo, existing_memo
+                            ):
+                                continue
+                            if existing_date == date_text:
+                                return True
+                            if (
+                                window_days > 0
+                                and target_day is not None
+                            ):
+                                try:
+                                    existing_day = date.fromisoformat(
+                                        existing_date
+                                    )
+                                except (TypeError, ValueError):
+                                    continue
+                                if (
+                                    abs((target_day - existing_day).days)
+                                    <= window_days
+                                ):
+                                    return True
+                    return False
+
+                is_duplicate = matches_existing(payee, memo)
+                # Some assignment rules rewrite the memo or create a payee
+                # before the row is stored. Compare the post-rule identity as
+                # well so re-importing the same bank statement still detects
+                # the stored row.
+                if not is_duplicate and self.rules_check.isChecked():
+                    adjusted = self.store.apply_rules(
+                        TransactionDraft(
+                            date=date_text,
+                            account_id=account_id,
+                            payee=payee,
+                            category_id=None,
+                            amount=stored_amount,
+                            memo=memo,
+                        )
+                    )
+                    if (adjusted.payee, adjusted.memo) != (payee, memo):
+                        is_duplicate = matches_existing(
+                            adjusted.payee, adjusted.memo
+                        )
             status_text = self._preview_status(row)
             is_pending = status_is_pending(status_text)
             if (

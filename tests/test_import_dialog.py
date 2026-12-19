@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from contapy.db import DataStore
-from contapy.models import TransactionDraft
+from contapy.models import Rule, TransactionDraft
 from contapy.theme import apply_theme
 from contapy.widgets.import_dialog import CsvImportDialog
 
@@ -353,6 +353,64 @@ class ImportDialogTests(unittest.TestCase):
         )
         self.assertEqual(dialog.skip_row_indexes(), {0})
         self.assertIn("1 duplicate(s) not selected", dialog.status_label.text())
+        dialog.deleteLater()
+
+    def test_rule_rewritten_memo_and_payee_still_detect_duplicate(self) -> None:
+        self.store.add_rule(
+            Rule(
+                name="Pool payment",
+                search="ALMA ROSA MARTINEZ FITZ",
+                match_memo=True,
+                case_sensitive=True,
+                amount_enabled=True,
+                amount_op="=",
+                amount=-1700.0,
+                assign_payee="miguel",
+                category_id=self.store.ensure_category(
+                    "Alberca", "expense"
+                ),
+                assign_memo="alberca miguel maybe",
+                memo_overwrite=True,
+            )
+        )
+        seed = self.write_csv(
+            "rule-seed.csv",
+            ["2026-12-16,-1700,ALMA ROSA MARTINEZ FITZ,"],
+        )
+        self.store.import_csv(
+            seed,
+            account_id=self.account.id,
+            apply_rules=True,
+            source="Banamex",
+        )
+        stored_id = self.store.conn.execute(
+            "SELECT MAX(id) FROM transactions"
+        ).fetchone()[0]
+        stored = self.store.transaction(int(stored_id))
+        self.assertEqual(stored.memo, "alberca miguel maybe")
+        self.assertEqual(stored.payee, "miguel")
+
+        target = self.write_csv(
+            "rule-target.csv",
+            ["2026-12-16,-1700,ALMA ROSA MARTINEZ FITZ,"],
+        )
+        dialog = self.dialog(target)
+        self.assertEqual(
+            dialog.preview.item(0, 6).text(), "Duplicate"
+        )
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertEqual(dialog.skip_row_indexes(), {0})
+        dialog.deleteLater()
+
+        # With rules disabled the preview mirrors what would be stored
+        # (raw memo), so it no longer matches the rewritten existing row.
+        dialog = self.dialog(target)
+        dialog.rules_check.setChecked(False)
+        self.assertNotEqual(
+            dialog.preview.item(0, 6).text(), "Duplicate"
+        )
         dialog.deleteLater()
 
     def test_unreadable_rows_are_not_marked_as_skipped(self) -> None:
