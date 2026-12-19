@@ -841,6 +841,12 @@ class DataStore:
                 "UPDATE rules SET assign_memo='', memo_overwrite=0 "
                 "WHERE assign_memo <> '' OR memo_overwrite <> 0"
             )
+        if "memo" in template_columns:
+            self.conn.execute(
+                "UPDATE templates SET memo='', memo_mode='empty' "
+                "WHERE memo <> '' OR COALESCE(memo_mode, '') NOT IN "
+                "('', 'empty')"
+            )
         if "tags_mode" not in template_columns:
             self.conn.execute(
                 "ALTER TABLE templates ADD COLUMN tags_mode TEXT NOT NULL "
@@ -5333,8 +5339,8 @@ class DataStore:
                 row["tags_mode"]
                 or ("overwrite" if row["tags_overwrite"] else "empty")
             ),
-            memo=row["memo"],
-            memo_mode=row["memo_mode"] or "empty",
+            memo="",
+            memo_mode="empty",
             status=row["status"] or "",
         )
 
@@ -5354,6 +5360,7 @@ class DataStore:
         return self._template_from_row(row) if row is not None else None
 
     def add_template(self, template: Template) -> int:
+        template.validate()
         order = template.sort_order
         if not order:
             row = self.conn.execute(
@@ -5381,8 +5388,8 @@ class DataStore:
                 template.tags_mode or (
                     "overwrite" if template.tags_overwrite else "empty"
                 ),
-                template.memo,
-                template.memo_mode,
+                "",
+                "empty",
                 template.status,
             ),
         )
@@ -5390,6 +5397,7 @@ class DataStore:
         return int(cur.lastrowid)
 
     def update_template(self, template: Template) -> None:
+        template.validate()
         self.conn.execute(
             "UPDATE templates SET name=?, payee=?, payee_overwrite=?, "
             "category_id=?, category_set=?, category_overwrite=?, payment=?, "
@@ -5409,8 +5417,8 @@ class DataStore:
                 template.tags_mode or (
                     "overwrite" if template.tags_overwrite else "empty"
                 ),
-                template.memo,
-                template.memo_mode,
+                "",
+                "empty",
                 template.status,
                 template.id,
             ),
@@ -5470,18 +5478,6 @@ class DataStore:
                 new_tags = values.tags if not current else None
             if new_tags is not None and str(row["tags"] or "") != new_tags:
                 updates["tags"] = new_tags
-        if values.memo:
-            current = str(row["memo"] or "").strip()
-            if values.memo_mode == "overwrite":
-                new_memo: str | None = values.memo
-            elif values.memo_mode == "append":
-                new_memo = (
-                    values.memo if not current else f"{current} {values.memo}"
-                )
-            else:
-                new_memo = values.memo if not current else None
-            if new_memo is not None and str(row["memo"] or "") != new_memo:
-                updates["memo"] = new_memo
         if values.status:
             status_flags = {
                 "none": (0, 0, 0, 0, 0),
@@ -5511,6 +5507,7 @@ class DataStore:
         side or the parent would break their linked data. All updates run in a
         single database transaction. Returns the ids that actually changed.
         """
+        values.validate()
         ids = sorted({int(transaction_id) for transaction_id in transaction_ids})
         if not ids or not values.has_values():
             return []
@@ -5553,7 +5550,6 @@ class DataStore:
                 "category_id",
                 "payment",
                 "tags",
-                "memo",
                 "cleared",
                 "reconciled",
                 "remind",

@@ -84,7 +84,7 @@ class TemplateFromTransactionTests(unittest.TestCase):
         self.assertTrue(template.category_set)
         self.assertEqual(template.payment, "Card")
         self.assertEqual(template.tags, "morning")
-        self.assertEqual(template.memo, "Latte")
+        self.assertEqual(template.memo, "")
         self.assertEqual(template.status, "cleared")
         self.assertFalse(template.payee_overwrite)
         self.assertFalse(template.category_overwrite)
@@ -92,6 +92,7 @@ class TemplateFromTransactionTests(unittest.TestCase):
         self.assertFalse(template.tags_overwrite)
         self.assertEqual(template.tags_mode, "empty")
         self.assertEqual(template.memo_mode, "empty")
+        self.assertNotIn("Memo", dialog.FIELD_NAMES)
         self.assertTrue(template.has_values())
 
     def test_empty_fields_start_unchecked_and_disabled(self) -> None:
@@ -138,7 +139,7 @@ class TemplateFromTransactionTests(unittest.TestCase):
         self.assertEqual(template.payment, "Card")
         self.assertEqual(template.category_id, self.category_id)
         self.assertTrue(template.category_set)
-        self.assertEqual(template.memo, "Latte")
+        self.assertEqual(template.memo, "")
         self.assertEqual(template.status, "cleared")
 
     def test_name_is_required(self) -> None:
@@ -215,7 +216,7 @@ class TemplateFromTransactionTests(unittest.TestCase):
         self.assertEqual(target.category_id, self.category_id)
         self.assertEqual(target.payment, "Card")
         self.assertEqual(target.tags, "morning")
-        self.assertEqual(target.memo, "Latte")
+        self.assertEqual(target.memo, "")
         self.assertTrue(target.cleared)
 
     def test_action_is_enabled_only_for_one_selected_row(self) -> None:

@@ -513,9 +513,17 @@ class Template:
     tags: str = ""
     tags_overwrite: bool = False
     tags_mode: str = ""  # "empty", "append" or "overwrite"
+    # Kept only so older database rows load; templates never change the memo.
     memo: str = ""
-    memo_mode: str = "empty"  # "empty", "append" or "overwrite"
+    memo_mode: str = "empty"
     status: str = ""  # "", "none", "cleared", "reconciled", "remind", "flagged", "voided"
+
+    def validate(self) -> None:
+        if self.memo.strip():
+            raise ValueError(
+                "Templates cannot change the memo: the memo identifies "
+                "duplicate transactions."
+            )
 
     def has_values(self) -> bool:
         return bool(
@@ -523,7 +531,6 @@ class Template:
             or self.category_set
             or self.payment
             or self.tags
-            or self.memo
             or self.status
         )
 

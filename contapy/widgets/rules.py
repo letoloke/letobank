@@ -221,8 +221,8 @@ class _AssignmentFieldsMixin:
 
         if not memo_allowed and not memo_modes:
             locked = QLabel(
-                "Locked — rules never change the memo because it identifies "
-                "duplicate transactions."
+                "Locked — rules and templates never change the memo because "
+                "it identifies duplicate transactions."
             )
             locked.setWordWrap(True)
             locked.setFont(font(12, 400))
@@ -725,9 +725,10 @@ class TemplateDialog(_AssignmentFieldsMixin, QDialog):
         root.addWidget(heading)
 
         intro = QLabel(
-            "A template stores Payee, Category, Payment, Tags, Status and Notes "
+            "A template stores Payee, Category, Payment, Tags and Status "
             "values that can be applied to any selected ledger transactions. "
-            "Unlike a rule, a template has no matching condition."
+            "Unlike a rule, a template has no matching condition. The memo "
+            "is locked because it identifies duplicate transactions."
         )
         intro.setWordWrap(True)
         intro.setFont(font(13, 400))
@@ -750,9 +751,10 @@ class TemplateDialog(_AssignmentFieldsMixin, QDialog):
         )
         self._build_assignments(
             assignments_layout,
-            memo_modes=True,
+            memo_modes=False,
             show_status=True,
             tags_modes=True,
+            memo_allowed=False,
         )
         root.addWidget(assignments)
 
@@ -797,9 +799,6 @@ class TemplateDialog(_AssignmentFieldsMixin, QDialog):
         self.tags_mode_combo.setCurrentIndex(index if index >= 0 else 0)
         index = self.status_combo.findData(template.status)
         self.status_combo.setCurrentIndex(index if index >= 0 else 0)
-        self.memo_edit.setText(template.memo)
-        index = self.memo_mode.findData(template.memo_mode)
-        self.memo_mode.setCurrentIndex(index if index >= 0 else 0)
 
     def values(self) -> Template:
         """Build the template from the current form values."""
@@ -823,8 +822,8 @@ class TemplateDialog(_AssignmentFieldsMixin, QDialog):
             tags=self.tags_combo.resolved_text(),
             tags_overwrite=tags_mode == "overwrite",
             tags_mode=tags_mode,
-            memo=self.memo_edit.text().strip(),
-            memo_mode=self.memo_mode.currentData(),
+            memo="",
+            memo_mode="empty",
             status=self.status_combo.currentData(),
         )
 
@@ -853,7 +852,8 @@ class TemplateDialog(_AssignmentFieldsMixin, QDialog):
             QMessageBox.warning(
                 self,
                 "Incomplete template",
-                "Fill in at least one of Payee, Category, Payment, Tags or Notes.",
+                "Fill in at least one of Payee, Category, Payment, Tags or "
+                "Status.",
             )
             return
         self._template = template
@@ -866,7 +866,7 @@ class TemplateDialog(_AssignmentFieldsMixin, QDialog):
 class TemplateFromTransactionDialog(QDialog):
     """Create a template by choosing fields from one existing transaction."""
 
-    FIELD_NAMES = ("Payee", "Category", "Payment", "Tags", "Status", "Memo")
+    FIELD_NAMES = ("Payee", "Category", "Payment", "Tags", "Status")
 
     def __init__(
         self,
@@ -935,7 +935,6 @@ class TemplateFromTransactionDialog(QDialog):
             ("Payment", transaction.payment.strip(), transaction.payment.strip()),
             ("Tags", transaction.tags.strip(), transaction.tags.strip()),
             ("Status", status_value, status_label),
-            ("Memo", transaction.memo.strip(), transaction.memo.strip()),
         )
         for row_index, (name, value, display) in enumerate(values):
             check = QCheckBox(name)
@@ -995,7 +994,7 @@ class TemplateFromTransactionDialog(QDialog):
                 self,
                 "Incomplete template",
                 "Fill in at least one of Payee, Category, Payment, Tags or "
-                "Notes.",
+                "Status.",
             )
             return
         status_value, _label_text = template_status_for(self.transaction)
@@ -1027,11 +1026,7 @@ class TemplateFromTransactionDialog(QDialog):
             ),
             tags_overwrite=False,
             tags_mode="empty",
-            memo=(
-                self.transaction.memo.strip()
-                if self.checks["Memo"].isChecked()
-                else ""
-            ),
+            memo="",
             memo_mode="empty",
             status=(
                 status_value
@@ -1282,11 +1277,6 @@ class TemplatesDialog(QDialog):
                 f"Status → "
                 f"{TEMPLATE_STATUS_LABELS.get(template.status, template.status)}"
             )
-        if template.memo:
-            mode = {"append": " (append)", "overwrite": " (overwrite)"}.get(
-                template.memo_mode, ""
-            )
-            parts.append(f"Notes → {template.memo}{mode}")
         if not parts:
             return f"{template.name}\nNo assignments"
         lines = [template.name]

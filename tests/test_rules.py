@@ -583,7 +583,7 @@ class RuleDialogTests(unittest.TestCase):
         self.assertFalse(hasattr(dialog, "memo_edit"))
         labels = [label.text() for label in dialog.findChildren(QLabel)]
         self.assertTrue(
-            any("rules never change the memo" in text for text in labels)
+            any("never change the memo" in text for text in labels)
         )
 
     def test_dialog_adds_and_removes_conditions(self) -> None:
@@ -809,8 +809,6 @@ class TemplateStoreTests(unittest.TestCase):
             Template(
                 name="Rent",
                 payment="Bank transfer",
-                memo="Monthly",
-                memo_mode="append",
                 status="reconciled",
             )
         )
@@ -822,7 +820,8 @@ class TemplateStoreTests(unittest.TestCase):
         loaded = self.store.template(second)
         assert loaded is not None
         self.assertEqual(loaded.payment, "Bank transfer")
-        self.assertEqual(loaded.memo_mode, "append")
+        self.assertEqual(loaded.memo, "")
+        self.assertEqual(loaded.memo_mode, "empty")
         self.assertEqual(loaded.status, "reconciled")
 
         loaded.payee = "Landlord"
@@ -922,6 +921,27 @@ class TemplateStoreTests(unittest.TestCase):
         self.assertEqual(templates["Old replace"].tags_mode, "overwrite")
         self.assertEqual(templates["Old fill"].tags_mode, "empty")
 
+    def test_legacy_template_memo_values_are_cleared_on_open(self) -> None:
+        path = Path(self.tmp.name) / "legacy-memo.db"
+        store = DataStore(path, seed=False)
+        template_id = store.add_template(
+            Template(name="Legacy", payee="Café")
+        )
+        store.conn.execute(
+            "UPDATE templates SET memo=?, memo_mode=? WHERE id=?",
+            ("Rewritten memo", "append", template_id),
+        )
+        store.conn.commit()
+        store.close()
+
+        migrated = DataStore(path, seed=False)
+        self.addCleanup(migrated.close)
+        template = migrated.template(template_id)
+        assert template is not None
+        self.assertEqual(template.payee, "Café")
+        self.assertEqual(template.memo, "")
+        self.assertEqual(template.memo_mode, "empty")
+
     def test_only_selected_rows_change_and_overwrite_is_per_field(self) -> None:
         empty = self.store.add_transaction(self.draft())
         filled = self.store.add_transaction(
@@ -947,8 +967,6 @@ class TemplateStoreTests(unittest.TestCase):
                 payment_overwrite=False,
                 tags="tag",
                 tags_overwrite=False,
-                memo="note",
-                memo_mode="append",
             ),
         )
 
@@ -961,19 +979,19 @@ class TemplateStoreTests(unittest.TestCase):
         self.assertEqual(first.category_id, self.expense)
         self.assertEqual(first.payment, "Card")
         self.assertEqual(first.tags, "tag")
-        self.assertEqual(first.memo, "note")
+        self.assertEqual(first.memo, "")
 
         self.assertEqual(second.payee, "Old payee")
         self.assertEqual(second.category_id, self.expense)
         self.assertEqual(second.payment, "Cash")
         self.assertEqual(second.tags, "old")
-        self.assertEqual(second.memo, "Existing memo note")
+        self.assertEqual(second.memo, "Existing memo")
 
         self.assertEqual(third.payee, "Untouched")
         self.assertIsNone(third.category_id)
         self.assertEqual(third.memo, "")
 
-    def test_overwrite_can_clear_a_category_and_replace_a_memo(self) -> None:
+    def test_overwrite_can_clear_a_category_but_never_changes_memo(self) -> None:
         transaction_id = self.store.add_transaction(
             self.draft(
                 payee="Old",
@@ -990,8 +1008,6 @@ class TemplateStoreTests(unittest.TestCase):
                 category_id=None,
                 category_set=True,
                 category_overwrite=True,
-                memo="Replacement",
-                memo_mode="overwrite",
             ),
         )
 
@@ -1000,7 +1016,21 @@ class TemplateStoreTests(unittest.TestCase):
         assert row is not None
         self.assertEqual(row.payee, "New")
         self.assertIsNone(row.category_id)
-        self.assertEqual(row.memo, "Replacement")
+        self.assertEqual(row.memo, "Old memo")
+
+        memo_template = Template(payee="Blocked", memo="Replacement")
+        with self.assertRaises(ValueError):
+            memo_template.validate()
+        with self.assertRaises(ValueError):
+            self.store.add_template(memo_template)
+        with self.assertRaises(ValueError):
+            self.store.apply_template_to_transactions(
+                [transaction_id], memo_template
+            )
+        row = self.store.transaction(transaction_id)
+        assert row is not None
+        self.assertEqual(row.payee, "New")
+        self.assertEqual(row.memo, "Old memo")
 
     def test_status_assignment_replaces_transaction_flags(self) -> None:
         transaction_id = self.store.add_transaction(
@@ -1089,8 +1119,6 @@ class TemplateStoreTests(unittest.TestCase):
             Template(
                 payee="Ignored",
                 payee_overwrite=False,
-                memo="Ignored",
-                memo_mode="empty",
             ),
         )
 
@@ -1112,7 +1140,7 @@ class TemplateDialogTests(unittest.TestCase):
         self.store.close()
         self.tmp.cleanup()
 
-    def test_editor_returns_template_values_and_memo_modes(self) -> None:
+    def test_editor_returns_template_values_and_locks_memo(self) -> None:
         dialog = TemplateDialog(self.store)
         self.addCleanup(dialog.deleteLater)
 
@@ -1132,8 +1160,11 @@ class TemplateDialogTests(unittest.TestCase):
         dialog.status_combo.setCurrentIndex(
             dialog.status_combo.findData("reconciled")
         )
-        dialog.memo_edit.setText("Imported")
-        dialog.memo_mode.setCurrentIndex(dialog.memo_mode.findData("append"))
+        self.assertFalse(hasattr(dialog, "memo_edit"))
+        labels = [label.text() for label in dialog.findChildren(QLabel)]
+        self.assertTrue(
+            any("never change the memo" in text for text in labels)
+        )
 
         values = dialog.values()
 
@@ -1148,8 +1179,8 @@ class TemplateDialogTests(unittest.TestCase):
         self.assertEqual(values.tags_mode, "append")
         self.assertFalse(values.tags_overwrite)
         self.assertEqual(values.status, "reconciled")
-        self.assertEqual(values.memo, "Imported")
-        self.assertEqual(values.memo_mode, "append")
+        self.assertEqual(values.memo, "")
+        self.assertEqual(values.memo_mode, "empty")
         self.assertTrue(values.has_values())
 
     def test_editor_populates_an_existing_template(self) -> None:
@@ -1167,8 +1198,6 @@ class TemplateDialogTests(unittest.TestCase):
                 payment="Cash",
                 tags="food",
                 tags_mode="append",
-                memo="Imported",
-                memo_mode="append",
                 status="flagged",
             ),
         )
@@ -1181,7 +1210,8 @@ class TemplateDialogTests(unittest.TestCase):
         self.assertEqual(values.name, "Coffee")
         self.assertEqual(values.category_id, self.category)
         self.assertEqual(values.tags_mode, "append")
-        self.assertEqual(values.memo_mode, "append")
+        self.assertEqual(values.memo, "")
+        self.assertEqual(values.memo_mode, "empty")
         self.assertEqual(values.status, "flagged")
 
     def test_typed_uncategorized_clears_the_category(self) -> None:
@@ -1269,8 +1299,6 @@ class TemplateDialogTests(unittest.TestCase):
                 payee="Café",
                 payee_overwrite=True,
                 tags="food",
-                memo="Morning",
-                memo_mode="append",
                 status="reconciled",
             )
         )
@@ -1289,8 +1317,8 @@ class TemplateDialogTests(unittest.TestCase):
         self.assertEqual(copy.payee, "Café")
         self.assertTrue(copy.payee_overwrite)
         self.assertEqual(copy.tags, "food")
-        self.assertEqual(copy.memo, "Morning")
-        self.assertEqual(copy.memo_mode, "append")
+        self.assertEqual(copy.memo, "")
+        self.assertEqual(copy.memo_mode, "empty")
         self.assertEqual(copy.status, "reconciled")
         self.assertEqual(dialog._current_id(), copy.id)
         self.assertTrue(dialog.changed)
