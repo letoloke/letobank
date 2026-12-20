@@ -894,6 +894,7 @@ class TransactionDialog(QDialog):
             "create a subcategory.",
         )
         root.addWidget(self.category_row)
+        self.payee_combo.currentTextChanged.connect(self._payee_changed)
 
         split_wrap = QWidget()
         split_layout = QHBoxLayout(split_wrap)
@@ -1281,9 +1282,45 @@ class TransactionDialog(QDialog):
             self._rebuild_categories(
                 kind, preserve_text=self._loading or previous == kind
             )
+            if not self._loading and previous != kind:
+                self._prefill_category_from_payee()
         if hasattr(self, "split_row"):
             self.split_row.setVisible(not is_transfer and not self._scheduled)
             self._sync_split_ui()
+
+    def _category_is_empty_or_uncategorized(self) -> bool:
+        if self._splits:
+            return False
+        if self.category_combo.currentData() is not None:
+            return False
+        text = self.category_combo.currentText().strip()
+        return not text or text.casefold() == "uncategorized"
+
+    def _prefill_category_from_payee(
+        self, payee: str | None = None
+    ) -> None:
+        if (
+            self._loading
+            or self._type == "transfer"
+            or not self._category_is_empty_or_uncategorized()
+        ):
+            return
+        name = (
+            self.payee_combo.currentText() if payee is None else payee
+        ).strip()
+        if not name:
+            return
+        category_id = self.store.payee_default_category(name, self._type)
+        if category_id is None:
+            return
+        index = self.category_combo.findData(category_id)
+        if index < 0:
+            return
+        self.category_combo.setCurrentIndex(index)
+        self.category_combo.setEditText(self.category_combo.itemText(index))
+
+    def _payee_changed(self, text: str) -> None:
+        self._prefill_category_from_payee(text)
 
     def _rebuild_categories(
         self, kind: str, preserve_text: bool = True

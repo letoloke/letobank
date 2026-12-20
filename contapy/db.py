@@ -5003,6 +5003,33 @@ class DataStore:
         ).fetchone()
         return int(count[0])
 
+    def payee_default_category(
+        self, payee: str, kind: str = "expense"
+    ) -> int | None:
+        """Most-used non-voided category for ``payee`` and transaction type."""
+        name = payee.strip()
+        if not name or kind not in ("expense", "income"):
+            return None
+        row = self.conn.execute(
+            """
+            SELECT l.category_id AS category_id,
+                   COUNT(*) AS uses,
+                   MAX(l.date) AS last_used
+            FROM transaction_lines l
+            JOIN categories c ON c.id = l.category_id
+            WHERE l.voided = 0
+              AND l.transfer_id IS NULL
+              AND l.category_id IS NOT NULL
+              AND c.kind = ?
+              AND TRIM(l.payee) = ? COLLATE NOCASE
+            GROUP BY l.category_id
+            ORDER BY uses DESC, last_used DESC, l.category_id ASC
+            LIMIT 1
+            """,
+            (kind, name),
+        ).fetchone()
+        return int(row["category_id"]) if row is not None else None
+
     def add_payee(self, name: str, notes: str = "") -> int:
         name = name.strip()
         if not name:
