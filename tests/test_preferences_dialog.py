@@ -12,7 +12,13 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtWidgets import QApplication
 
-from contapy.config import remember_config_backup_dir
+from contapy.config import (
+    edit_sound_choice,
+    edit_sound_enabled,
+    edit_sound_file,
+    edit_sound_volume,
+    remember_config_backup_dir,
+)
 from contapy.db import DataStore
 from contapy.theme import apply_theme
 from contapy.widgets.dialogs import PreferencesDialog
@@ -76,6 +82,65 @@ class PreferencesDialogSizeTests(unittest.TestCase):
             self.assertEqual(
                 dialog.config_backup_path_label.text(), str(backups)
             )
+
+
+class PreferencesSoundTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+        apply_theme(cls.app)
+
+    def test_sound_controls_edit_preview_and_save(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        env = {"XDG_CONFIG_HOME": str(root / "config")}
+        with mock.patch.dict(os.environ, env):
+            store = DataStore(root / "prefs.db", seed=False)
+            self.addCleanup(store.close)
+            dialog = PreferencesDialog(store)
+            self.addCleanup(dialog.deleteLater)
+
+            self.assertTrue(dialog.sound_enabled_check.isChecked())
+            self.assertEqual(dialog.sound_choice_combo.currentData(), "chime")
+            self.assertEqual(dialog.sound_volume_spin.value(), 70)
+            self.assertFalse(dialog.sound_path_edit.isEnabled())
+            self.assertFalse(dialog.sound_choose_button.isEnabled())
+
+            dialog.sound_choice_combo.setCurrentIndex(
+                dialog.sound_choice_combo.findData("custom")
+            )
+            self.assertTrue(dialog.sound_path_edit.isEnabled())
+            self.assertTrue(dialog.sound_choose_button.isEnabled())
+            custom = root / "custom.ogg"
+            custom.write_bytes(b"OggS")
+            with mock.patch(
+                "contapy.widgets.dialogs.choose_file",
+                return_value=custom,
+            ) as choose:
+                dialog.sound_choose_button.click()
+            choose.assert_called_once()
+            self.assertEqual(dialog.sound_path_edit.text(), str(custom))
+
+            dialog.sound_enabled_check.setChecked(False)
+            dialog.sound_volume_spin.setValue(40)
+            with mock.patch(
+                "contapy.widgets.dialogs.play_sound"
+            ) as preview:
+                dialog.sound_test_button.click()
+            preview.assert_called_once_with(
+                choice="custom",
+                volume=40,
+                custom_path=str(custom),
+                force=True,
+            )
+
+            dialog.accept()
+            self.assertTrue(dialog.changed_sound)
+            self.assertFalse(edit_sound_enabled())
+            self.assertEqual(edit_sound_choice(), "custom")
+            self.assertEqual(edit_sound_volume(), 40)
+            self.assertEqual(edit_sound_file(), str(custom))
 
 
 if __name__ == "__main__":

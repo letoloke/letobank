@@ -10,6 +10,7 @@ from __future__ import annotations
 import calendar
 import csv
 import json
+from contextlib import contextmanager
 import math
 import os
 import shutil
@@ -734,6 +735,8 @@ class DataStore:
         self.conn.execute("PRAGMA busy_timeout = 5000")
         self.session_modified_ids: set[int] = set()
         self.session_go_ids: set[int] = set()
+        self._transaction_change_depth = 0
+        self._transaction_change_pending = False
         if prepare:
             self.conn.executescript(SCHEMA)
             self._migrate()
@@ -1135,6 +1138,8 @@ class DataStore:
                     cursor.rowcount if cursor.rowcount >= 0 else len(chunk)
                 )
         self.clear_last_import()
+        if removed:
+            self._notify_transaction_changed()
         return removed
 
     def _rows(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
@@ -2422,6 +2427,7 @@ class DataStore:
                 account_id, self.loan(account_id) or loan, balance_after
             )
         self.conn.commit()
+        self._notify_transaction_changed()
         return self.loan_payments(account_id)[-1]
 
     def post_loan_early_payment(
@@ -2548,6 +2554,7 @@ class DataStore:
                 account_id, self.loan(account_id) or loan, balance_after
             )
         self.conn.commit()
+        self._notify_transaction_changed()
         payment = next(
             item for item in self.loan_payments(account_id) if item.id == payment_id
         )
@@ -2633,6 +2640,7 @@ class DataStore:
             ),
         )
         self.conn.commit()
+        self._notify_transaction_changed()
         return commission.total
 
     def loan_alerts(
@@ -3016,6 +3024,8 @@ class DataStore:
         self.conn.execute("DELETE FROM categories WHERE id=?", (category_id,))
         self.conn.commit()
         self._mark_modified(*moved_ids)
+        if moved_ids:
+            self._notify_transaction_changed()
         return int(moved)
 
 
@@ -4202,6 +4212,33 @@ class DataStore:
             if transaction_id is not None:
                 self.session_go_ids.add(int(transaction_id))
 
+    @contextmanager
+    def _batch_transaction_changes(self):
+        """Coalesce a composite transaction edit into one sound cue."""
+        self._transaction_change_depth += 1
+        try:
+            yield
+        finally:
+            self._transaction_change_depth -= 1
+            if (
+                self._transaction_change_depth == 0
+                and self._transaction_change_pending
+            ):
+                self._transaction_change_pending = False
+                self._notify_transaction_changed()
+
+    def _notify_transaction_changed(self) -> None:
+        if self._transaction_change_depth:
+            self._transaction_change_pending = True
+            return
+        try:
+            from .sound import play_transaction_sound
+
+            play_transaction_sound()
+        except Exception:
+            # Audio feedback must never interfere with saving a transaction.
+            pass
+
     # ----------------------------------------------------------- transactions
     def add_transaction(
         self,
@@ -4247,6 +4284,7 @@ class DataStore:
         if draft.splits:
             self._insert_splits(transaction_id, draft.splits)
         self.conn.commit()
+        self._notify_transaction_changed()
         return transaction_id
 
     def add_transfer(self, draft: TransactionDraft, to_account_id: int) -> str:
@@ -4254,6 +4292,7 @@ class DataStore:
         self._insert_transfer(draft, to_account_id, group)
         self._match_loan_transfer(group, draft, to_account_id)
         self.conn.commit()
+        self._notify_transaction_changed()
         return group
 
     def update_transfer(self, transfer_id: str, draft: TransactionDraft, to_account_id: int) -> str:
@@ -4269,6 +4308,7 @@ class DataStore:
         self._mark_modified(
             *(row.id for row in self.transfer_legs(transfer_id))
         )
+        self._notify_transaction_changed()
         return transfer_id
 
     def _insert_transfer(self, draft: TransactionDraft, to_account_id: int, group: str) -> None:
@@ -4313,7 +4353,9 @@ class DataStore:
             for r in self._transaction_query("WHERE t.transfer_id = ?", (transfer_id,))
         ]
 
-    def update_transaction(self, transaction_id: int, draft: TransactionDraft) -> None:
+    def update_transaction(
+        self, transaction_id: int, draft: TransactionDraft, *, _notify: bool = True
+    ) -> None:
         cleared, reconciled, voided = normalize_status_flags(
             draft.cleared, draft.reconciled, draft.voided
         )
@@ -4344,6 +4386,8 @@ class DataStore:
         self.conn.commit()
         self._refresh_transfer_tags([transaction_id])
         self._mark_modified(transaction_id)
+        if _notify:
+            self._notify_transaction_changed()
 
     def _insert_splits(
         self, transaction_id: int, splits: list[SplitDraft]
@@ -4484,6 +4528,7 @@ class DataStore:
         if tags_requested:
             self._refresh_transfer_tags(transaction_ids)
         self._mark_modified(*transaction_ids)
+        self._notify_transaction_changed()
 
     def update_transaction_flags(
         self,
@@ -4529,6 +4574,7 @@ class DataStore:
             self.conn.execute(sql, (*params, transaction_id))
         self.conn.commit()
         self._mark_modified(*transaction_ids)
+        self._notify_transaction_changed()
 
     def delete_transaction(self, transaction_id: int) -> None:
         row = self.conn.execute(
@@ -4551,6 +4597,7 @@ class DataStore:
         self.conn.commit()
         self.session_modified_ids.difference_update(removed)
         self.session_go_ids.difference_update(removed)
+        self._notify_transaction_changed()
 
     def snapshot_transactions(self, transaction_ids: list[int]) -> list[dict]:
         """Return complete row values for the requested transaction ids."""
@@ -4636,6 +4683,7 @@ class DataStore:
         )
         self._refresh_transfer_tags(list(restored))
         self._mark_modified(*restored)
+        self._notify_transaction_changed()
 
     def max_transaction_id(self) -> int:
         row = self.conn.execute(
@@ -5080,6 +5128,8 @@ class DataStore:
                     (name, current.name),
                 )
         self._mark_modified(*renamed_ids)
+        if renamed_ids:
+            self._notify_transaction_changed()
 
     def delete_payee(
         self, payee_id: int, replacement_id: int | None = None
@@ -5121,6 +5171,8 @@ class DataStore:
                 )
             self.conn.execute("DELETE FROM payees WHERE id = ?", (int(payee_id),))
         self._mark_modified(*reassigned_ids)
+        if reassigned_ids:
+            self._notify_transaction_changed()
         return usage
 
     # ----------------------------------------------------------------- rules
@@ -5342,8 +5394,12 @@ class DataStore:
                 draft.memo,
             )
             if after != before:
-                self.update_transaction(int(transaction_id), draft)
+                self.update_transaction(
+                    int(transaction_id), draft, _notify=False
+                )
                 changed.append(int(transaction_id))
+        if changed:
+            self._notify_transaction_changed()
         return changed
 
     # --------------------------------------------------------------- templates
@@ -5599,6 +5655,7 @@ class DataStore:
                         (*params, *(pair[0] for pair in chunk)),
                     )
         self._mark_modified(*changes)
+        self._notify_transaction_changed()
         return sorted(changes)
 
     # ------------------------------------------------------------------ meta
@@ -5883,6 +5940,8 @@ class DataStore:
             except Exception:
                 skipped += 1
         self.conn.commit()
+        if added:
+            self._notify_transaction_changed()
         return added, skipped, duplicates
 
     def _ensure_account(self, name: str) -> int:
@@ -5990,10 +6049,11 @@ class DataStore:
         not block the rest. A repeated ``uuid`` is reported as ``duplicate``
         without touching the database.
         """
-        return [
-            self._ingest_sync_transaction(item, apply_rules=apply_rules)
-            for item in items
-        ]
+        with self._batch_transaction_changes():
+            return [
+                self._ingest_sync_transaction(item, apply_rules=apply_rules)
+                for item in items
+            ]
 
     def _ingest_sync_transaction(
         self, item: dict, *, apply_rules: bool = True

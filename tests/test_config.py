@@ -32,6 +32,10 @@ from contapy.config import (
     custom_themes,
     date_format_choice,
     delete_custom_theme,
+    edit_sound_choice,
+    edit_sound_enabled,
+    edit_sound_file,
+    edit_sound_volume,
     file_chooser_choice,
     last_chooser_location,
     remember_chooser_location,
@@ -53,6 +57,10 @@ from contapy.config import (
     remember_config_backup_dir,
     remember_database,
     remember_date_format,
+    remember_edit_sound_choice,
+    remember_edit_sound_enabled,
+    remember_edit_sound_file,
+    remember_edit_sound_volume,
     remember_file_chooser,
     remember_font_family,
     remember_font_weight,
@@ -337,6 +345,28 @@ class ConfigTests(unittest.TestCase):
     def test_date_format_defaults_to_year_slash_month_slash_day(self) -> None:
         self.assertEqual(date_format_choice(self.env), DEFAULT_DATE_FORMAT)
         self.assertEqual(date_format_choice(self.env), "yyyy/mmm/dd")
+
+    def test_edit_sound_defaults_and_round_trips(self) -> None:
+        self.assertTrue(edit_sound_enabled(self.env))
+        self.assertEqual(edit_sound_choice(self.env), "chime")
+        self.assertEqual(edit_sound_volume(self.env), 70)
+        self.assertEqual(edit_sound_file(self.env), "")
+
+        remember_edit_sound_enabled(False, self.env)
+        remember_edit_sound_choice("bell", self.env)
+        remember_edit_sound_volume(35, self.env)
+        remember_edit_sound_file("/tmp/my-sound.wav", self.env)
+        self.assertFalse(edit_sound_enabled(self.env))
+        self.assertEqual(edit_sound_choice(self.env), "bell")
+        self.assertEqual(edit_sound_volume(self.env), 35)
+        self.assertEqual(edit_sound_file(self.env), "/tmp/my-sound.wav")
+
+        remember_edit_sound_choice("unknown", self.env)
+        remember_edit_sound_volume(500, self.env)
+        remember_edit_sound_file("", self.env)
+        self.assertEqual(edit_sound_choice(self.env), "chime")
+        self.assertEqual(edit_sound_volume(self.env), 100)
+        self.assertEqual(edit_sound_file(self.env), "")
 
     def test_remember_date_format_round_trip(self) -> None:
         remember_date_format("dd/mm/yyyy", self.env)

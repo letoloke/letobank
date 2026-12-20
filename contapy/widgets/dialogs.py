@@ -81,6 +81,10 @@ from ..config import (
     custom_themes,
     date_format_choice,
     delete_custom_theme,
+    edit_sound_choice,
+    edit_sound_enabled,
+    edit_sound_file,
+    edit_sound_volume,
     file_chooser_choice,
     font_family_choice,
     font_weights_choice,
@@ -92,6 +96,10 @@ from ..config import (
     remember_config_backup_dir,
     remember_custom_theme,
     remember_date_format,
+    remember_edit_sound_choice,
+    remember_edit_sound_enabled,
+    remember_edit_sound_file,
+    remember_edit_sound_volume,
     remember_file_chooser,
     remember_font_family,
     remember_font_weights,
@@ -120,7 +128,8 @@ from ..models import (
     ordered_categories,
 )
 from ..money import friendly_date, money
-from ..portal import choose_directory, save_file
+from ..portal import choose_directory, choose_file, save_file
+from ..sound import play_sound
 from ..search_text import fold_search
 from ..theme import (
     C,
@@ -2307,6 +2316,7 @@ class PreferencesDialog(QDialog):
         self.changed_strip_order = False
         self.changed_account_columns = False
         self.changed_ledger_window = False
+        self.changed_sound = False
         self.backed_up_path: Path | None = None
         self.setWindowTitle("Preferences")
         self.setModal(True)
@@ -2435,6 +2445,93 @@ class PreferencesDialog(QDialog):
         display_help.setFont(font(12, 400))
         display_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(display_help)
+
+        sound_toggle_row = QHBoxLayout()
+        sound_toggle_row.setSpacing(10)
+        sound_toggle_label = QLabel("Edit sound")
+        sound_toggle_label.setFont(font(13, 400))
+        sound_toggle_label.setStyleSheet(f"color:{C.TEXT_SOFT};")
+        sound_toggle_row.addWidget(sound_toggle_label)
+        self.sound_enabled_check = QCheckBox(
+            "Play a sound when transactions are edited"
+        )
+        self.sound_enabled_check.setFont(font(13, 400))
+        self.sound_enabled_check.setChecked(edit_sound_enabled())
+        sound_toggle_row.addWidget(self.sound_enabled_check, 1)
+        self.sound_test_button = QPushButton("Test")
+        self.sound_test_button.setAutoDefault(False)
+        self.sound_test_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sound_test_button.clicked.connect(self._test_sound)
+        sound_toggle_row.addWidget(self.sound_test_button)
+        root.addLayout(sound_toggle_row)
+
+        sound_row = QHBoxLayout()
+        sound_row.setSpacing(8)
+        self.sound_choice_combo = QComboBox()
+        self.sound_choice_combo.setFont(font(13, 400))
+        for key, label in (
+            ("chime", "Chime — two-note rise"),
+            ("click", "Click — short tap"),
+            ("bell", "Bell — bright ding"),
+            ("soft", "Soft — gentle tone"),
+            ("custom", "Custom sound file…"),
+        ):
+            self.sound_choice_combo.addItem(label, key)
+        choice_index = self.sound_choice_combo.findData(edit_sound_choice())
+        self.sound_choice_combo.setCurrentIndex(
+            choice_index if choice_index >= 0 else 0
+        )
+        self.sound_choice_combo.currentIndexChanged.connect(
+            lambda _index: self._sync_sound_controls()
+        )
+        sound_row.addWidget(self.sound_choice_combo, 1)
+        volume_label = QLabel("Volume")
+        volume_label.setFont(font(12, 400))
+        volume_label.setStyleSheet(f"color:{C.MUTED};")
+        sound_row.addWidget(volume_label)
+        self.sound_volume_spin = QSpinBox()
+        self.sound_volume_spin.setRange(0, 100)
+        self.sound_volume_spin.setSuffix("%")
+        self.sound_volume_spin.setValue(edit_sound_volume())
+        self.sound_volume_spin.setFixedWidth(82)
+        sound_row.addWidget(self.sound_volume_spin)
+        root.addLayout(sound_row)
+
+        sound_file_row = QHBoxLayout()
+        sound_file_row.setSpacing(8)
+        self.sound_file_label = QLabel("Custom file")
+        self.sound_file_label.setFont(font(12, 400))
+        self.sound_file_label.setStyleSheet(f"color:{C.MUTED};")
+        sound_file_row.addWidget(self.sound_file_label)
+        self.sound_path_edit = QLineEdit(edit_sound_file())
+        self.sound_path_edit.setReadOnly(True)
+        self.sound_path_edit.setFont(font(12, 400))
+        self.sound_path_edit.setPlaceholderText(
+            "Choose a WAV, MP3, OGG or FLAC file"
+        )
+        sound_file_row.addWidget(self.sound_path_edit, 1)
+        self.sound_choose_button = QPushButton("Choose…")
+        self.sound_choose_button.setAutoDefault(False)
+        self.sound_choose_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sound_choose_button.clicked.connect(self._choose_sound_file)
+        sound_file_row.addWidget(self.sound_choose_button)
+        self.sound_clear_button = QPushButton("Clear")
+        self.sound_clear_button.setAutoDefault(False)
+        self.sound_clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sound_clear_button.clicked.connect(self.sound_path_edit.clear)
+        sound_file_row.addWidget(self.sound_clear_button)
+        root.addLayout(sound_file_row)
+        self._sync_sound_controls()
+
+        sound_help = QLabel(
+            "Built-in tones are generated locally; a custom sound file is "
+            "played with Qt Multimedia. Volume ranges from 0% to 100%, and "
+            "Test previews the current choice before saving."
+        )
+        sound_help.setWordWrap(True)
+        sound_help.setFont(font(12, 400))
+        sound_help.setStyleSheet(f"color:{C.MUTED_DARK};")
+        root.addWidget(sound_help)
 
         strip_row = QHBoxLayout()
         strip_row.setSpacing(8)
@@ -2767,6 +2864,44 @@ class PreferencesDialog(QDialog):
                 self._strip_order[other] = previous
                 break
 
+    def _sync_sound_controls(self) -> None:
+        custom = self.sound_choice_combo.currentData() == "custom"
+        for widget in (
+            self.sound_file_label,
+            self.sound_path_edit,
+            self.sound_choose_button,
+            self.sound_clear_button,
+        ):
+            widget.setEnabled(custom)
+
+    def _choose_sound_file(self) -> None:
+        current = self.sound_path_edit.text().strip()
+        start = (
+            Path(current).expanduser().parent
+            if current
+            else Path.home()
+        )
+        if not start.is_dir():
+            start = Path.home()
+        chosen = choose_file(
+            self,
+            "Choose transaction edit sound",
+            start,
+            "Audio files (*.wav *.mp3 *.ogg *.flac *.m4a *.aac *.opus);;"
+            "All files (*)",
+            key="settings.edit_sound",
+        )
+        if chosen is not None:
+            self.sound_path_edit.setText(str(chosen))
+
+    def _test_sound(self) -> None:
+        play_sound(
+            choice=self.sound_choice_combo.currentData(),
+            volume=self.sound_volume_spin.value(),
+            custom_path=self.sound_path_edit.text().strip(),
+            force=True,
+        )
+
     def accept(self) -> None:
         choice = self.theme_combo.currentData()
         if choice and choice != theme_choice():
@@ -2798,6 +2933,23 @@ class PreferencesDialog(QDialog):
         chooser = self.file_chooser_combo.currentData()
         if chooser and chooser != file_chooser_choice():
             remember_file_chooser(chooser)
+        sound_state = (
+            self.sound_enabled_check.isChecked(),
+            self.sound_choice_combo.currentData() or "chime",
+            self.sound_volume_spin.value(),
+            self.sound_path_edit.text().strip(),
+        )
+        if sound_state != (
+            edit_sound_enabled(),
+            edit_sound_choice(),
+            edit_sound_volume(),
+            edit_sound_file(),
+        ):
+            remember_edit_sound_enabled(sound_state[0])
+            remember_edit_sound_choice(sound_state[1])
+            remember_edit_sound_volume(sound_state[2])
+            remember_edit_sound_file(sound_state[3])
+            self.changed_sound = True
         super().accept()
 
     def _refresh_config_backup_label(self) -> None:

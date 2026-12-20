@@ -549,6 +549,87 @@ def remember_sync_token(token: str, environ: dict[str, str] | None = None) -> No
     _write(data, environ)
 
 
+# ------------------------------------------------------------- edit sound
+EDIT_SOUND_PRESETS = ("chime", "click", "bell", "soft")
+DEFAULT_EDIT_SOUND = "chime"
+DEFAULT_EDIT_SOUND_VOLUME = 70
+
+
+def edit_sound_enabled(environ: dict[str, str] | None = None) -> bool:
+    """Whether a sound plays after a transaction is edited."""
+    value = _read(environ).get("edit_sound_enabled")
+    return value if isinstance(value, bool) else True
+
+
+def remember_edit_sound_enabled(
+    enabled: bool, environ: dict[str, str] | None = None
+) -> None:
+    data = _read(environ)
+    data["edit_sound_enabled"] = bool(enabled)
+    _write(data, environ)
+
+
+def edit_sound_choice(environ: dict[str, str] | None = None) -> str:
+    """The saved edit sound preset, or ``custom`` for a user file."""
+    value = _read(environ).get("edit_sound")
+    if isinstance(value, str) and (
+        value in EDIT_SOUND_PRESETS or value == "custom"
+    ):
+        return value
+    return DEFAULT_EDIT_SOUND
+
+
+def remember_edit_sound_choice(
+    choice: str, environ: dict[str, str] | None = None
+) -> None:
+    data = _read(environ)
+    key = choice.strip() if isinstance(choice, str) else ""
+    if key not in EDIT_SOUND_PRESETS and key != "custom":
+        key = DEFAULT_EDIT_SOUND
+    data["edit_sound"] = key
+    _write(data, environ)
+
+
+def edit_sound_file(environ: dict[str, str] | None = None) -> str:
+    """The saved custom sound file path, or an empty string."""
+    value = _read(environ).get("edit_sound_file")
+    return value.strip() if isinstance(value, str) else ""
+
+
+def remember_edit_sound_file(
+    path: str, environ: dict[str, str] | None = None
+) -> None:
+    data = _read(environ)
+    cleaned = str(path).strip()
+    if cleaned:
+        data["edit_sound_file"] = cleaned
+    else:
+        data.pop("edit_sound_file", None)
+    _write(data, environ)
+
+
+def edit_sound_volume(environ: dict[str, str] | None = None) -> int:
+    """The saved edit sound volume (0–100, default 70)."""
+    value = _read(environ).get("edit_sound_volume")
+    try:
+        volume = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_EDIT_SOUND_VOLUME
+    return max(0, min(100, volume))
+
+
+def remember_edit_sound_volume(
+    volume: int, environ: dict[str, str] | None = None
+) -> None:
+    data = _read(environ)
+    try:
+        value = int(volume)
+    except (TypeError, ValueError):
+        value = DEFAULT_EDIT_SOUND_VOLUME
+    data["edit_sound_volume"] = max(0, min(100, value))
+    _write(data, environ)
+
+
 # ---------------------------------------------------------------- frame colors
 FRAME_PANEL_KEYS = ("accounts", "spending", "revenue", "scheduled", "budgets")
 FRAME_MODES = ("theme", "single", "custom")

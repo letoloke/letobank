@@ -671,6 +671,12 @@ class MainWindow(QMainWindow):
             "Imported from LetoMeter", f"{len(ids)} reading(s)"
         )
         self.refresh_all()
+        try:
+            from .sound import play_transaction_sound
+
+            play_transaction_sound()
+        except Exception:
+            pass
 
     def _refresh_recent_import_marks(self) -> None:
         for ledger in list(self.ledgers.values()):
@@ -1083,6 +1089,8 @@ class MainWindow(QMainWindow):
             self._record_activity(
                 "Changed ledger window mode", ledger_window_mode()
             )
+        if dialog.changed_sound:
+            self._record_activity("Changed transaction edit sound")
         if (
             dialog.changed_theme
             or dialog.changed_strip_order
