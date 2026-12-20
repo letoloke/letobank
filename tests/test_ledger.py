@@ -516,6 +516,128 @@ class LedgerColumnOrderTests(unittest.TestCase):
         self.assertEqual(header.logicalIndex(0), MEMO)
 
 
+class LedgerLastImportFilterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = DataStore(Path(self.tmp.name) / "import-filter.db", seed=False)
+        self.addCleanup(self.store.close)
+        self.account = self.store.add_account("Checking", "Bank", 1_000)
+        today = date.today().isoformat()
+        self.old_id = self.store.add_transaction(
+            TransactionDraft(
+                date=today,
+                account_id=self.account,
+                payee="Old row",
+                category_id=None,
+                amount=-10,
+            )
+        )
+        self.import_a = self.store.add_transaction(
+            TransactionDraft(
+                date=today,
+                account_id=self.account,
+                payee="Imported A",
+                category_id=None,
+                amount=-20,
+                source="Banamex",
+            )
+        )
+        self.import_b = self.store.add_transaction(
+            TransactionDraft(
+                date=today,
+                account_id=self.account,
+                payee="Imported B",
+                category_id=None,
+                amount=-30,
+                source="Banamex",
+            )
+        )
+        self.window = LedgerWindow(self.store, self.account)
+        self.addCleanup(self.window.close)
+
+    @staticmethod
+    def visible_ids(window: LedgerWindow) -> set[int]:
+        return {
+            row.id for row in window.model.rows if not row.is_split_child
+        }
+
+    def test_payee_filter_is_replaced_by_last_import_filter(self) -> None:
+        self.assertFalse(hasattr(self.window, "payee_combo"))
+        combo = self.window.last_import_combo
+        self.assertEqual(
+            [combo.itemText(index) for index in range(combo.count())],
+            ["All transactions", "Last import"],
+        )
+        self.assertIsNone(combo.currentData())
+        self.assertEqual(
+            self.visible_ids(self.window),
+            {self.old_id, self.import_a, self.import_b},
+        )
+
+        self.store.record_last_import(
+            "statement.csv", [self.import_a, self.import_b]
+        )
+        self.window.reload()
+        combo.setCurrentIndex(combo.findData("last_import"))
+        self.assertEqual(
+            self.visible_ids(self.window), {self.import_a, self.import_b}
+        )
+
+        combo.setCurrentIndex(combo.findData(None))
+        self.assertEqual(
+            self.visible_ids(self.window),
+            {self.old_id, self.import_a, self.import_b},
+        )
+
+    def test_last_import_filter_survives_reopening_the_ledger(self) -> None:
+        self.store.record_last_import("statement.csv", [self.import_b])
+        reopened = LedgerWindow(self.store, self.account)
+        self.addCleanup(reopened.close)
+        reopened.last_import_combo.setCurrentIndex(
+            reopened.last_import_combo.findData("last_import")
+        )
+        self.assertEqual(self.visible_ids(reopened), {self.import_b})
+
+    def test_session_import_ids_override_the_stored_last_import(self) -> None:
+        self.store.record_last_import("statement.csv", [self.import_a])
+        self.window.reload()
+        combo = self.window.last_import_combo
+        combo.setCurrentIndex(combo.findData("last_import"))
+        self.assertEqual(self.visible_ids(self.window), {self.import_a})
+
+        self.window.set_recent_import_ids({self.import_b})
+        self.assertEqual(self.visible_ids(self.window), {self.import_b})
+
+    def test_reload_refreshes_an_active_last_import_filter(self) -> None:
+        self.store.record_last_import("first.csv", [self.import_a])
+        self.window.reload()
+        combo = self.window.last_import_combo
+        combo.setCurrentIndex(combo.findData("last_import"))
+        self.assertEqual(self.visible_ids(self.window), {self.import_a})
+
+        self.store.record_last_import("second.csv", [self.import_b])
+        self.window.reload()
+        self.assertEqual(self.visible_ids(self.window), {self.import_b})
+
+    def test_no_recorded_import_shows_empty_and_clear_filters_resets(self) -> None:
+        combo = self.window.last_import_combo
+        combo.setCurrentIndex(combo.findData("last_import"))
+        self.assertEqual(self.visible_ids(self.window), set())
+        self.assertEqual(self.window.model.rowCount(), 0)
+
+        self.window._clear_filters()
+        self.assertEqual(combo.currentIndex(), 0)
+        self.assertEqual(
+            self.visible_ids(self.window),
+            {self.old_id, self.import_a, self.import_b},
+        )
+
+
 class LedgerHintTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

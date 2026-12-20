@@ -1582,6 +1582,7 @@ class LedgerWindow(QMainWindow):
         self.balance_snapshot: Balance | None = None
         self._custom_range: tuple[date, date] | None = None
         self._previous_period = "All date"
+        self._recent_import_ids: set[int] = set()
         self._highlight_ids: set[int] = set()
         self._highlight_live_ids: set[int] = set()
         self._highlight_voided_ids: set[int] = set()
@@ -2064,9 +2065,15 @@ class LedgerWindow(QMainWindow):
         self.date_combo.setFixedWidth(132)
         filter_layout.addWidget(self.date_combo)
 
-        self.payee_combo = QComboBox()
-        self.payee_combo.setFixedWidth(150)
-        filter_layout.addWidget(self.payee_combo)
+        self.last_import_combo = QComboBox()
+        self.last_import_combo.addItem("All transactions", None)
+        self.last_import_combo.addItem("Last import", "last_import")
+        self.last_import_combo.setFixedWidth(150)
+        self.last_import_combo.setToolTip(
+            "Show all transactions or only those created by the most recent "
+            "import."
+        )
+        filter_layout.addWidget(self.last_import_combo)
 
         self.type_combo = QComboBox()
         self.type_combo.addItem("Any type", None)
@@ -2294,7 +2301,9 @@ class LedgerWindow(QMainWindow):
         self.match_filter_btn.clicked.connect(self._toggle_match_filter)
 
         self.date_combo.activated.connect(self._date_filter_changed)
-        self.payee_combo.currentTextChanged.connect(lambda _v: self._apply_filters())
+        self.last_import_combo.currentIndexChanged.connect(
+            lambda _v: self._apply_filters()
+        )
         self.type_combo.currentIndexChanged.connect(lambda _v: self._apply_filters())
         self.status_combo.currentIndexChanged.connect(lambda _v: self._apply_filters())
         self.search_edit.textChanged.connect(lambda _v: self._apply_filters())
@@ -2336,11 +2345,44 @@ class LedgerWindow(QMainWindow):
         super().closeEvent(event)
 
     def set_recent_import_ids(self, transaction_ids: set[int]) -> None:
-        """Mark rows imported in this session without changing the database."""
-        self.delegate.recent_ids = set(transaction_ids)
+        """Mark rows imported in this session and refresh the last-import filter."""
+        self._recent_import_ids = {
+            int(transaction_id) for transaction_id in transaction_ids
+        }
+        self.delegate.recent_ids = set(self._recent_import_ids)
         self.delegate.modified_ids = set(self.store.session_modified_ids)
         self.delegate.go_ids = set(self.store.session_go_ids)
         self.table.viewport().update()
+        self._sync_import_filter()
+        if (
+            hasattr(self, "last_import_combo")
+            and self.last_import_combo.currentData() == "last_import"
+        ):
+            self._apply_filters()
+
+    def _last_import_ids(self) -> set[int]:
+        if self._recent_import_ids:
+            return set(self._recent_import_ids)
+        record = self.store.last_import()
+        if record is None:
+            return set()
+        return {int(value) for value in record.get("ids", [])}
+
+    def _sync_import_filter(self) -> None:
+        if not hasattr(self, "last_import_combo"):
+            return
+        ids = self._last_import_ids()
+        if ids:
+            tooltip = (
+                f"{len(ids)} transaction(s) created by the most recent import."
+            )
+        else:
+            tooltip = "No imported transactions are recorded yet."
+        for index in range(self.last_import_combo.count()):
+            self.last_import_combo.setItemData(
+                index, tooltip, Qt.ItemDataRole.ToolTipRole
+            )
+        self.last_import_combo.setToolTip(tooltip)
 
     def _focus_table(self, select_first: bool = True) -> None:
         if self._closing:
@@ -2372,20 +2414,7 @@ class LedgerWindow(QMainWindow):
         self.delegate.go_ids = set(self.store.session_go_ids)
         self.balance_snapshot = self.store.balances().get(self.account_id)
 
-        current_payee = self.payee_combo.currentText()
-        self.payee_combo.blockSignals(True)
-        self.payee_combo.clear()
-        self.payee_combo.addItem("All payee", None)
-        for payee in sorted({row.payee for row in self.all_rows if row.payee}):
-            self.payee_combo.addItem(payee, payee)
-        if current_payee and current_payee != "All payee":
-            index = self.payee_combo.findText(current_payee)
-            if index >= 0:
-                self.payee_combo.setCurrentIndex(index)
-        else:
-            self.payee_combo.setCurrentIndex(0)
-        self.payee_combo.blockSignals(False)
-
+        self._sync_import_filter()
         self._apply_filters(selected)
 
     def _last_transaction_key(self, account_id: int | None = None) -> str:
@@ -2532,9 +2561,8 @@ class LedgerWindow(QMainWindow):
         if selected_ids is None:
             selected_ids = self._selected_ids()
         start, end = date_bounds(self.date_combo.currentText(), self._custom_range)
-        payee = self.payee_combo.currentText()
-        if payee == "All payee":
-            payee = ""
+        import_only = self.last_import_combo.currentData() == "last_import"
+        import_ids = self._last_import_ids() if import_only else set()
         type_filter = self.type_combo.currentData()
         status_filter = self.status_combo.currentData()
         text_search, amount_filters, number_query = parse_ledger_search(
@@ -2574,7 +2602,7 @@ class LedgerWindow(QMainWindow):
                     continue
                 if end and day > end:
                     continue
-                if payee and row.payee != payee:
+                if import_only and row.id not in import_ids:
                     continue
                 if type_filter == "expense" and row.amount >= 0:
                     continue
@@ -3328,18 +3356,18 @@ class LedgerWindow(QMainWindow):
     def _clear_filters(self) -> None:
         for combo in (
             self.date_combo,
-            self.payee_combo,
+            self.last_import_combo,
             self.type_combo,
             self.status_combo,
         ):
             combo.blockSignals(True)
         self.date_combo.setCurrentIndex(0)
-        self.payee_combo.setCurrentIndex(0)
+        self.last_import_combo.setCurrentIndex(0)
         self.type_combo.setCurrentIndex(0)
         self.status_combo.setCurrentIndex(0)
         for combo in (
             self.date_combo,
-            self.payee_combo,
+            self.last_import_combo,
             self.type_combo,
             self.status_combo,
         ):
