@@ -133,6 +133,7 @@ COLUMN_KEYS = (
     "memo",
 )
 COLUMNS_SETTING = "ledger_columns"
+COLUMN_ORDER_SETTING = "ledger_column_order"
 SOURCE_COLUMN_INTRO = "ledger_source_column_intro"
 MATCH_MODE_SETTING = "ledger_match_mode"
 MATCH_OPTIONS_SETTING = "ledger_match_options"
@@ -1608,6 +1609,8 @@ class LedgerWindow(QMainWindow):
         self._sort_order = Qt.SortOrder.DescendingOrder
         self._sort_selection_ids: list[int] | None = None
         self._visible_columns = self._load_visible_columns()
+        self._column_order = self._load_column_order()
+        self._applying_column_order = False
         self._combined_amount = (
             self.store.get_setting(COMBINED_SETTING, "0") == "1"
         )
@@ -1772,6 +1775,10 @@ class LedgerWindow(QMainWindow):
             )
             columns_menu.addAction(action)
             self._column_actions[column] = action
+        columns_menu.addSeparator()
+        columns_menu.addAction(
+            self._action("Reset Column Order", self._reset_column_order)
+        )
         self._sync_column_actions()
         view_menu.addSeparator()
         view_menu.addAction(
@@ -1865,6 +1872,64 @@ class LedgerWindow(QMainWindow):
         if self.store.get_setting(SOURCE_COLUMN_INTRO, "") != "1":
             visible.add(SOURCE)
         return visible or {PAYEE}
+
+    def _load_column_order(self) -> list[int]:
+        default = list(range(ROWS))
+        raw = self.store.get_setting(COLUMN_ORDER_SETTING, "") or ""
+        if not raw:
+            return default
+        try:
+            names = json.loads(raw)
+        except (TypeError, ValueError):
+            return default
+        if not isinstance(names, list):
+            return default
+        lookup = {key: index for index, key in enumerate(COLUMN_KEYS)}
+        order: list[int] = []
+        for key in names:
+            if not isinstance(key, str):
+                continue
+            index = lookup.get(key)
+            if index is not None and index not in order:
+                order.append(index)
+        for index in default:
+            if index not in order:
+                order.append(index)
+        return order
+
+    def _apply_column_order(self, order: list[int] | None = None) -> None:
+        if not hasattr(self, "table"):
+            return
+        wanted = list(order or self._column_order)
+        header = self.table.horizontalHeader()
+        self._applying_column_order = True
+        try:
+            for target, logical in enumerate(wanted):
+                current = header.visualIndex(logical)
+                if current >= 0 and current != target:
+                    header.moveSection(current, target)
+        finally:
+            self._applying_column_order = False
+        self._column_order = [
+            header.logicalIndex(visual) for visual in range(header.count())
+        ]
+
+    def _column_moved(self, *_args) -> None:
+        if self._applying_column_order or not hasattr(self, "table"):
+            return
+        header = self.table.horizontalHeader()
+        self._column_order = [
+            header.logicalIndex(visual) for visual in range(header.count())
+        ]
+        self._save_column_order()
+
+    def _save_column_order(self) -> None:
+        names = [COLUMN_KEYS[index] for index in self._column_order]
+        self.store.set_setting(COLUMN_ORDER_SETTING, json.dumps(names))
+
+    def _reset_column_order(self) -> None:
+        self._apply_column_order(list(range(ROWS)))
+        self._save_column_order()
 
     def _apply_column_visibility(self) -> None:
         if not hasattr(self, "table"):
@@ -2078,6 +2143,7 @@ class LedgerWindow(QMainWindow):
         header.setFixedHeight(31)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setSectionsClickable(True)
+        header.setSectionsMovable(True)
         header.setSortIndicatorShown(True)
         header.setSortIndicator(DATE, self._sort_order)
         header.sectionPressed.connect(self._remember_sort_selection)
@@ -2103,6 +2169,8 @@ class LedgerWindow(QMainWindow):
         header.setSectionResizeMode(BALANCE, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(BALANCE, 112)
         header.setSectionResizeMode(MEMO, QHeaderView.ResizeMode.Stretch)
+        self._apply_column_order(self._column_order)
+        header.sectionMoved.connect(self._column_moved)
         self.table.setStyleSheet(
             f"QTableView {{ background:{C.PANEL}; border:none; "
             f"selection-background-color: transparent; }}"

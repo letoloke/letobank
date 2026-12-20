@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
@@ -39,10 +40,13 @@ from contapy.widgets.dialogs import BulkEditDialog, DateRangeDialog
 from contapy.widgets.ledger import (
     ACTION_HISTORY_LIMIT,
     COLUMN_KEYS,
+    COLUMN_ORDER_SETTING,
     CUSTOM_RANGE,
+    DATE,
     EXPENSE,
     HEADERS,
     INCOME,
+    MEMO,
     NUMBER,
     PAYEE,
     SOURCE,
@@ -428,6 +432,88 @@ class ProbableDuplicateTests(unittest.TestCase):
         self.assertIn("230.79", top.text(0))
         self.assertEqual(top.childCount(), 2)
         self.assertIn("SSF83091273800", top.child(1).text(2))
+
+
+class LedgerColumnOrderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = DataStore(Path(self.tmp.name) / "order.db", seed=False)
+        self.addCleanup(self.store.close)
+        self.account = self.store.add_account("Checking", "Bank", 1_000)
+        self.store.add_transaction(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=self.account,
+                payee="Test",
+                category_id=None,
+                amount=-25,
+            )
+        )
+        self.window = LedgerWindow(self.store, self.account)
+        self.addCleanup(self.window.close)
+
+    @staticmethod
+    def visual_order(window: LedgerWindow) -> list[int]:
+        header = window.table.horizontalHeader()
+        return [header.logicalIndex(index) for index in range(header.count())]
+
+    def test_header_drag_moves_and_persists_column_order(self) -> None:
+        header = self.window.table.horizontalHeader()
+        self.assertTrue(header.sectionsMovable())
+        self.assertEqual(self.visual_order(self.window), list(range(len(HEADERS))))
+
+        header.moveSection(header.visualIndex(MEMO), 0)
+        expected = [MEMO] + [
+            column for column in range(len(HEADERS)) if column != MEMO
+        ]
+        self.assertEqual(self.visual_order(self.window), expected)
+        self.assertEqual(header.logicalIndex(0), MEMO)
+        self.assertEqual(
+            self.store.get_setting(COLUMN_ORDER_SETTING),
+            json.dumps([COLUMN_KEYS[column] for column in expected]),
+        )
+
+        reopened = LedgerWindow(self.store, self.account)
+        self.addCleanup(reopened.close)
+        self.assertEqual(self.visual_order(reopened), expected)
+        self.assertEqual(
+            reopened.model.headerData(MEMO, Qt.Orientation.Horizontal),
+            "Memo",
+        )
+
+    def test_reset_column_order_restores_default(self) -> None:
+        header = self.window.table.horizontalHeader()
+        header.moveSection(header.visualIndex(MEMO), 0)
+        self.window._reset_column_order()
+
+        self.assertEqual(
+            self.visual_order(self.window), list(range(len(HEADERS)))
+        )
+        self.assertEqual(
+            json.loads(self.store.get_setting(COLUMN_ORDER_SETTING)),
+            list(COLUMN_KEYS),
+        )
+
+    def test_partial_saved_order_keeps_the_remaining_columns(self) -> None:
+        self.store.set_setting(COLUMN_ORDER_SETTING, json.dumps(["memo", "date"]))
+        window = LedgerWindow(self.store, self.account)
+        self.addCleanup(window.close)
+        expected = [MEMO, DATE] + [
+            column for column in range(len(HEADERS)) if column not in (MEMO, DATE)
+        ]
+        self.assertEqual(self.visual_order(window), expected)
+
+    def test_reordering_keeps_hidden_columns_hidden(self) -> None:
+        self.window._set_column_visible(NUMBER, False)
+        header = self.window.table.horizontalHeader()
+        header.moveSection(header.visualIndex(MEMO), 0)
+        self.assertTrue(self.window.table.isColumnHidden(NUMBER))
+        self.assertEqual(header.logicalIndex(0), MEMO)
 
 
 class LedgerHintTests(unittest.TestCase):
