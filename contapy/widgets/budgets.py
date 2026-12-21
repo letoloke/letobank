@@ -30,7 +30,7 @@ from ..models import BudgetStatus, ordered_categories
 from ..money import money, money_short
 from ..theme import C, font, radius
 from .icons import IconButton, draw_chevron
-from .rounded_frame import RoundedFrame
+from .rounded_frame import TITLE_INSET, RoundedFrame
 
 
 def _shift_month(value: date, months: int) -> date:
@@ -748,24 +748,18 @@ class BudgetsPanel(QWidget):
         self.setMinimumWidth(430)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(3, 3, 3, 3)
+        root.setContentsMargins(3, TITLE_INSET, 3, 3)
         root.setSpacing(0)
 
         header = QWidget()
-        header.setFixedHeight(46)
+        header.setFixedHeight(36)
         header.setStyleSheet(
             f"background:{C.PANEL}; border-bottom:1px solid {C.BORDER};"
         )
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(14, 6, 12, 6)
+        header_layout.setContentsMargins(14, 4, 12, 4)
         header_layout.setSpacing(6)
 
-        title = QLabel("Budgets")
-        title.setFont(font(14, 600))
-        title.setStyleSheet(f"color:{C.TITLE};")
-        header_layout.addWidget(title)
-
-        header_layout.addSpacing(6)
         self.prev_button = IconButton(
             lambda p, r, c, w: draw_chevron(p, r, c, "left"),
             26,
@@ -837,7 +831,7 @@ class BudgetsPanel(QWidget):
         self.scroll.setWidget(self.content)
         root.addWidget(self.scroll, 1)
 
-        self.frame = RoundedFrame(self)
+        self.frame = RoundedFrame(self, title="Budgets")
         self.reload()
 
     def set_frame_color(self, color: str) -> None:

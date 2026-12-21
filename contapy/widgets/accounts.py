@@ -28,9 +28,9 @@ from .icons import (
     draw_pencil,
     draw_warning,
 )
-from .rounded_frame import RoundedFrame
+from .rounded_frame import TITLE_INSET, RoundedFrame
 
-HEADER_H = 26
+HEADER_H = 22
 FOOTER_H = 36
 ROW_H = 25
 VALUE_WIDTH = 96
@@ -121,21 +121,17 @@ class AccountsHeader(QWidget):
         self.setFixedHeight(HEADER_H)
         self._flash = False
         self.gear = IconButton(draw_gear, 22, "Preferences", parent=self)
-        self.gear.move(6, 2)
+        self.gear.move(6, 0)
         self.gear.clicked.connect(self.settingsClicked.emit)
 
     def resizeEvent(self, event):  # noqa: N802
-        self.gear.move(6, 2)
+        self.gear.move(6, 0)
         super().resizeEvent(event)
 
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         p.fillRect(self.rect(), QColor(C.PANEL))
-        p.setFont(font(14, 600 if terminal_theme() else 400))
-        p.setPen(QColor(C.TITLE))
-        p.drawText(QRectF(40, 0, 120, HEADER_H),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Accounts")
         panel = self.parent()
         rows = getattr(panel, "rows", [])
         scroll = getattr(panel, "scroll", None)
@@ -552,7 +548,7 @@ class AccountsPanel(QWidget):
         self.expanded: set[str] = set(KIND_LABELS)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setContentsMargins(3, TITLE_INSET, 3, 3)
         layout.setSpacing(0)
         self.header = AccountsHeader(self)
         layout.addWidget(self.header)
@@ -576,7 +572,7 @@ class AccountsPanel(QWidget):
         self.footer.upClicked.connect(lambda: self._reorder(-1))
         self.footer.downClicked.connect(lambda: self._reorder(1))
 
-        self.frame = RoundedFrame(self)
+        self.frame = RoundedFrame(self, title="Accounts")
 
     def selected_column_indices(self) -> list[int]:
         """Display indexes of the columns the user chose to show."""

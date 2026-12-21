@@ -43,15 +43,15 @@ from .icons import (
     draw_gear,
     draw_info,
 )
-from .rounded_frame import RoundedFrame
+from .rounded_frame import TITLE_INSET, RoundedFrame
 
 TABS = ("Scheduled", "Future", "Remind")
 TAB_W = 100
 TAB_H = 37
-HEADER_H = 35
+HEADER_H = 29
 ROW_H = 27
 TOTAL_H = 27
-ACTION_H = 45
+ACTION_H = 41
 
 # Content-relative x positions, tuned to the reference table.
 X_CHECK = 12
@@ -178,11 +178,11 @@ class _Header(QWidget):
         self.setFixedHeight(HEADER_H)
         self.setToolTip("Right-click to choose columns")
         self.gear = IconButton(draw_gear, 22, "Preferences", parent=self)
-        self.gear.move(4, 6)
+        self.gear.move(4, 3)
         self.gear.clicked.connect(self.settingsClicked.emit)
 
     def resizeEvent(self, event):  # noqa: N802
-        self.gear.move(4, 6)
+        self.gear.move(4, 3)
         super().resizeEvent(event)
 
     def contextMenuEvent(self, event):  # noqa: N802
@@ -558,7 +558,7 @@ class ScheduledPanel(QWidget):
         self._account_id: int | None = None
 
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(3, 3, 3, 3)
+        outer.setContentsMargins(3, TITLE_INSET, 3, 3)
         outer.setSpacing(0)
 
         self.tabs = _Tabs(self, order=tab_order or strip_tab_order())
@@ -626,7 +626,7 @@ class ScheduledPanel(QWidget):
         self.action_bar.setStyleSheet(f"background:{C.BG};")
         self._sync_buttons()
 
-        self.frame = RoundedFrame(self)
+        self.frame = RoundedFrame(self, title="Scheduled")
 
     def set_frame_color(self, color: str) -> None:
         self.frame.set_color(color)

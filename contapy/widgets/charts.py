@@ -22,9 +22,9 @@ from ..money import money, money_short
 from ..portal import save_file
 from ..theme import C, chart_color, font, terminal_theme
 from .icons import IconButton, draw_gear
-from .rounded_frame import RoundedFrame
+from .rounded_frame import TITLE_INSET, RoundedFrame
 
-HEADER_SPACE = 62
+HEADER_SPACE = 26
 FOOTER_H = 42
 
 
@@ -149,9 +149,10 @@ class ChartCard(QWidget):
         self.setMinimumWidth(0)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setContentsMargins(3, TITLE_INSET, 3, 3)
         layout.setSpacing(0)
-        layout.addSpacing(HEADER_SPACE)
+        if subtitle:
+            layout.addSpacing(HEADER_SPACE)
         layout.addWidget(content, 1)
         self.footer = ChartFooter(
             periods,
@@ -171,7 +172,7 @@ class ChartCard(QWidget):
             self._apply_chart_style(current_style)
 
         self.frame_color = C.MUTED_DARK
-        self.frame = RoundedFrame(self)
+        self.frame = RoundedFrame(self, title=title)
 
     def _apply_chart_style(self, style: str) -> None:
         setter = getattr(self.content, "set_style", None)
@@ -190,6 +191,7 @@ class ChartCard(QWidget):
 
     def set_title(self, text: str) -> None:
         self.title = text
+        self.frame.set_title(text)
         self.update()
 
     def set_subtitle(self, text: str) -> None:
@@ -237,18 +239,11 @@ class ChartCard(QWidget):
         p.drawRoundedRect(QRectF(self.rect()), self.frame.radius, self.frame.radius)
         p.setBrush(Qt.BrushStyle.NoBrush)
 
-        p.setPen(QColor(C.TITLE))
-        p.setFont(font(20, 600 if terminal_theme() else 400))
-        p.drawText(
-            QRectF(15, 12, self.width() - 30, 28),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            self.title,
-        )
         if self.subtitle:
             p.setPen(QColor(C.MUTED))
             p.setFont(font(13, 400))
             p.drawText(
-                QRectF(15, 39, self.width() - 30, 18),
+                QRectF(15, TITLE_INSET, self.width() - 30, HEADER_SPACE),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 self.subtitle,
             )
