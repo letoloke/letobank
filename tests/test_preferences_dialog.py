@@ -75,7 +75,13 @@ class PreferencesDialogSizeTests(unittest.TestCase):
         self.assertEqual(len(dividers), 9)
         for divider in dividers:
             self.assertEqual(divider.height(), 1)
-            self.assertIn("border:none;", divider.styleSheet())
+            self.assertEqual(divider.styleSheet(), "")
+        from contapy.theme import C, stylesheet
+
+        css = stylesheet()
+        rule = css.split("QFrame#preferencesSeparator", 1)[1].split("}", 1)[0]
+        self.assertIn(f"background: {C.BORDER};", rule)
+        self.assertIn("border: none;", rule)
 
     def test_config_backup_folder_is_shown(self) -> None:
         tmp = tempfile.TemporaryDirectory()

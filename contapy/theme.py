@@ -478,6 +478,10 @@ def stylesheet() -> str:
     QLabel {{
         background: transparent;
     }}
+    QFrame#preferencesSeparator {{
+        background: {C.BORDER};
+        border: none;
+    }}
     QScrollArea {{
         background: {C.PANEL};
         border: none;

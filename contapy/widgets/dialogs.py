@@ -2765,14 +2765,10 @@ class PreferencesDialog(QDialog):
         self._fit_to_screen()
 
     def _divider(self) -> QFrame:
-        """Thin themed separator between preference sections."""
+        """Thin theme-aware separator between preference sections."""
         line = QFrame(self)
         line.setObjectName("preferencesSeparator")
         line.setFixedHeight(1)
-        line.setStyleSheet(
-            f"QFrame#preferencesSeparator {{ background:{C.BORDER}; "
-            "border:none; }"
-        )
         return line
 
     def _fit_to_screen(self) -> None:
