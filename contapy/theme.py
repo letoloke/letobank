@@ -482,36 +482,44 @@ def stylesheet() -> str:
         background: {C.PANEL};
         border: none;
     }}
-    QScrollBar:vertical {{
+    QAbstractScrollArea::corner {{
         background: transparent;
-        width: 10px;
-        margin: 2px 1px;
-    }}
-    QScrollBar::handle:vertical {{
-        background: {C.SCROLL_HANDLE};
-        min-height: 26px;
-        border-radius: 4px;
-    }}
-    QScrollBar::handle:vertical:hover {{
-        background: {C.SCROLL_HANDLE_HOVER};
-    }}
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-        height: 0px;
-    }}
-    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
-        background: transparent;
-    }}
-    QScrollBar:horizontal {{
-        height: 10px;
-        background: transparent;
-    }}
-    QScrollBar::handle:horizontal {{
-        background: {C.SCROLL_HANDLE};
-        min-width: 26px;
-        border-radius: 4px;
-    }}
-    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
         width: 0px;
+        height: 0px;
+        border: none;
+    }}
+    QScrollBar:vertical, QScrollBar:horizontal {{
+        background: transparent;
+        width: 0px;
+        height: 0px;
+        min-width: 0px;
+        min-height: 0px;
+        margin: 0px;
+        padding: 0px;
+        border: none;
+    }}
+    QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
+        background: transparent;
+        width: 0px;
+        height: 0px;
+        min-width: 0px;
+        min-height: 0px;
+        margin: 0px;
+        padding: 0px;
+        border: none;
+    }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical,
+    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
+        background: transparent;
+        width: 0px;
+        height: 0px;
+        min-width: 0px;
+        min-height: 0px;
+        margin: 0px;
+        padding: 0px;
+        border: none;
     }}
     QCheckBox::indicator {{
         width: 14px;
@@ -643,12 +651,6 @@ def stylesheet() -> str:
     }}
     QPushButton[role="primary"] {{
         font-weight: {_FONT_OVERRIDE_WEIGHTS.get("emphasis", 700)};
-    }}
-    QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
-        border-radius: 0px;
-    }}
-    QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{
-        background: {C.SCROLL_HANDLE_HOVER};
     }}
     """
 
