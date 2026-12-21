@@ -10,7 +10,10 @@ from unittest import mock
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtWidgets import QApplication, QFrame
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QFrame, QScrollArea
 
 from contapy.config import (
     edit_sound_choice,
@@ -64,6 +67,61 @@ class PreferencesDialogSizeTests(unittest.TestCase):
         self.assertIn("System portal (Folio on Omarchy)", labels)
 
 
+    def test_dialog_content_scrolls_with_wheel_and_keyboard(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = DataStore(Path(tmp.name) / "scroll.db", seed=False)
+        self.addCleanup(store.close)
+        dialog = PreferencesDialog(store)
+        self.addCleanup(dialog.close)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        self.app.processEvents()
+
+        self.assertIsInstance(dialog.scroll, QScrollArea)
+        self.assertIs(dialog.scroll.widget(), dialog.content)
+        bar = dialog.scroll.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        self.assertFalse(bar.isVisible())
+
+        viewport = dialog.scroll.viewport()
+        pos = QPointF(viewport.rect().center())
+        global_pos = QPointF(viewport.mapToGlobal(viewport.rect().center()))
+        wheel = QWheelEvent(
+            pos,
+            global_pos,
+            QPoint(),
+            QPoint(0, -120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        QApplication.sendEvent(viewport, wheel)
+        self.app.processEvents()
+        after_wheel = bar.value()
+        self.assertGreater(after_wheel, 0)
+
+        bar.setValue(0)
+        dialog.scroll.setFocus()
+        dialog.scroll.activateWindow()
+        self.app.processEvents()
+        QTest.keyClick(dialog.scroll, Qt.Key.Key_PageDown)
+        self.app.processEvents()
+        self.assertGreater(bar.value(), 0)
+
+    def test_divider_token_defaults_to_cyan_and_can_be_themed(self) -> None:
+        from contapy.omarchy import parse_colors, tokens_from_colors
+
+        colors = parse_colors(
+            'mode = "dark"\n'
+            'background = "#101010"\n'
+            'foreground = "#eeeeee"\n'
+        )
+        self.assertEqual(tokens_from_colors(colors)["DIVIDER"], "#4BCCD8")
+        colors["divider"] = "#abcdef"
+        self.assertEqual(tokens_from_colors(colors)["DIVIDER"], "#abcdef")
+
     def test_preference_sections_are_separated_by_thin_dividers(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -80,7 +138,8 @@ class PreferencesDialogSizeTests(unittest.TestCase):
 
         css = stylesheet()
         rule = css.split("QFrame#preferencesSeparator", 1)[1].split("}", 1)[0]
-        self.assertIn(f"background: {C.BORDER};", rule)
+        self.assertEqual(C.DIVIDER.lower(), "#4bccd8")
+        self.assertIn(f"background: {C.DIVIDER};", rule)
         self.assertIn("border: none;", rule)
 
     def test_config_backup_folder_is_shown(self) -> None:

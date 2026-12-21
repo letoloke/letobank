@@ -2322,7 +2322,29 @@ class PreferencesDialog(QDialog):
         self.setModal(True)
         self.setMinimumWidth(520)
 
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.scroll = QScrollArea(self)
+        self.scroll.setObjectName("preferencesScroll")
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.scroll.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.content = QWidget()
+        self.content.setObjectName("preferencesContent")
+        self.content.setStyleSheet(
+            f"#preferencesContent {{ background:{C.PANEL}; }}"
+        )
+        self.scroll.setWidget(self.content)
+        outer.addWidget(self.scroll, 1)
+
+        root = QVBoxLayout(self.content)
         root.setContentsMargins(22, 20, 22, 18)
         root.setSpacing(8)
 

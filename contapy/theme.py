@@ -479,7 +479,7 @@ def stylesheet() -> str:
         background: transparent;
     }}
     QFrame#preferencesSeparator {{
-        background: {C.BORDER};
+        background: {C.DIVIDER};
         border: none;
     }}
     QScrollArea {{
