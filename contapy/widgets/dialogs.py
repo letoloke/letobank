@@ -2324,7 +2324,7 @@ class PreferencesDialog(QDialog):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 18)
-        root.setSpacing(14)
+        root.setSpacing(8)
 
         heading = QLabel("Preferences")
         heading.setFont(font(18, 600))
@@ -2335,6 +2335,7 @@ class PreferencesDialog(QDialog):
         intro.setFont(font(13, 400))
         intro.setStyleSheet(f"color:{C.MUTED};")
         root.addWidget(intro)
+        root.addWidget(self._divider())
 
         theme_row = QHBoxLayout()
         theme_row.setSpacing(10)
@@ -2397,6 +2398,7 @@ class PreferencesDialog(QDialog):
         saved_buttons.addWidget(self.delete_saved_theme_button)
         root.addLayout(saved_buttons)
         self._refresh_saved_themes()
+        root.addWidget(self._divider())
 
         date_row = QHBoxLayout()
         date_row.setSpacing(10)
@@ -2445,6 +2447,7 @@ class PreferencesDialog(QDialog):
         display_help.setFont(font(12, 400))
         display_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(display_help)
+        root.addWidget(self._divider())
 
         sound_toggle_row = QHBoxLayout()
         sound_toggle_row.setSpacing(10)
@@ -2532,6 +2535,7 @@ class PreferencesDialog(QDialog):
         sound_help.setFont(font(12, 400))
         sound_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(sound_help)
+        root.addWidget(self._divider())
 
         strip_row = QHBoxLayout()
         strip_row.setSpacing(8)
@@ -2562,6 +2566,7 @@ class PreferencesDialog(QDialog):
         strip_help.setFont(font(12, 400))
         strip_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(strip_help)
+        root.addWidget(self._divider())
 
         columns_row = QHBoxLayout()
         columns_row.setSpacing(10)
@@ -2591,6 +2596,7 @@ class PreferencesDialog(QDialog):
         columns_help.setFont(font(12, 400))
         columns_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(columns_help)
+        root.addWidget(self._divider())
 
         ledger_row = QHBoxLayout()
         ledger_row.setSpacing(10)
@@ -2624,6 +2630,7 @@ class PreferencesDialog(QDialog):
         ledger_help.setFont(font(12, 400))
         ledger_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(ledger_help)
+        root.addWidget(self._divider())
 
         chooser_row = QHBoxLayout()
         chooser_row.setSpacing(10)
@@ -2660,6 +2667,7 @@ class PreferencesDialog(QDialog):
         chooser_help.setFont(font(12, 400))
         chooser_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(chooser_help)
+        root.addWidget(self._divider())
 
         backup_row = QHBoxLayout()
         backup_row.setSpacing(8)
@@ -2701,6 +2709,7 @@ class PreferencesDialog(QDialog):
         config_backup_help.setStyleSheet(f"color:{C.MUTED_DARK};")
         root.addWidget(config_backup_help)
         self._refresh_config_backup_label()
+        root.addWidget(self._divider())
 
         path_label = QLabel(str(store.path))
         path_label.setWordWrap(True)
@@ -2754,6 +2763,17 @@ class PreferencesDialog(QDialog):
         root.addWidget(footer)
 
         self._fit_to_screen()
+
+    def _divider(self) -> QFrame:
+        """Thin themed separator between preference sections."""
+        line = QFrame(self)
+        line.setObjectName("preferencesSeparator")
+        line.setFixedHeight(1)
+        line.setStyleSheet(
+            f"QFrame#preferencesSeparator {{ background:{C.BORDER}; "
+            "border:none; }"
+        )
+        return line
 
     def _fit_to_screen(self) -> None:
         """Use as much vertical screen space as the dialog can safely take."""

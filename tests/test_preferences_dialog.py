@@ -10,7 +10,7 @@ from unittest import mock
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFrame
 
 from contapy.config import (
     edit_sound_choice,
@@ -63,6 +63,19 @@ class PreferencesDialogSizeTests(unittest.TestCase):
         self.assertIn("Qt file dialog (reliable)", labels)
         self.assertIn("System portal (Folio on Omarchy)", labels)
 
+
+    def test_preference_sections_are_separated_by_thin_dividers(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        store = DataStore(Path(tmp.name) / "prefs.db", seed=False)
+        self.addCleanup(store.close)
+        dialog = PreferencesDialog(store)
+        self.addCleanup(dialog.deleteLater)
+        dividers = dialog.findChildren(QFrame, "preferencesSeparator")
+        self.assertEqual(len(dividers), 9)
+        for divider in dividers:
+            self.assertEqual(divider.height(), 1)
+            self.assertIn("border:none;", divider.styleSheet())
 
     def test_config_backup_folder_is_shown(self) -> None:
         tmp = tempfile.TemporaryDirectory()
