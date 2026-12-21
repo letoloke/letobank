@@ -516,6 +516,80 @@ class LedgerColumnOrderTests(unittest.TestCase):
         self.assertEqual(header.logicalIndex(0), MEMO)
 
 
+class LedgerDayDividerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = DataStore(Path(self.tmp.name) / "day-lines.db", seed=False)
+        self.addCleanup(self.store.close)
+        self.account = self.store.add_account("Checking", "Bank", 1_000)
+        for day, payee, amount in (
+            ("2026-12-03", "Day 3 A", -11.11),
+            ("2026-12-03", "Day 3 B", -22.22),
+            ("2026-12-02", "Day 2", -33.33),
+            ("2026-12-01", "Day 1 A", -44.44),
+            ("2026-12-01", "Day 1 B", -55.55),
+        ):
+            self.store.add_transaction(
+                TransactionDraft(
+                    date=day,
+                    account_id=self.account,
+                    payee=payee,
+                    category_id=None,
+                    amount=amount,
+                )
+            )
+        self.window = LedgerWindow(self.store, self.account)
+        self.addCleanup(self.window.close)
+        self.window.status_combo.setCurrentIndex(
+            self.window.status_combo.findData(None)
+        )
+        self.window.resize(1180, 420)
+        self.window.show()
+        QTest.qWait(40)
+
+    def test_boundary_rows_are_one_per_date_change(self) -> None:
+        model = self.window.model
+        self.assertEqual(
+            [model.row_at(index).date for index in range(model.rowCount())],
+            [
+                "2026-12-03",
+                "2026-12-03",
+                "2026-12-02",
+                "2026-12-01",
+                "2026-12-01",
+            ],
+        )
+        self.assertEqual(
+            self.window.table.day_boundary_rows(model), [2, 3]
+        )
+
+    def test_day_boundaries_draw_one_full_width_cyan_line(self) -> None:
+        table = self.window.table
+        table.scrollToTop()
+        self.app.processEvents()
+        image = table.viewport().grab().toImage()
+        cyan = QColor("#4BCCD8").name()
+
+        for row in (2, 3):
+            y = table.rowViewportPosition(row) - 1
+            self.assertGreaterEqual(y, 0)
+            self.assertLess(y, image.height())
+            self.assertEqual(image.pixelColor(10, y).name(), cyan)
+            self.assertEqual(
+                image.pixelColor(image.width() - 10, y).name(), cyan
+            )
+
+        for row in (1, 4):
+            y = table.rowViewportPosition(row) - 1
+            self.assertGreaterEqual(y, 0)
+            self.assertNotEqual(image.pixelColor(10, y).name(), cyan)
+
+
 class LedgerLastImportFilterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

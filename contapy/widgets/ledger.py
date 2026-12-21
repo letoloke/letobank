@@ -145,6 +145,7 @@ DUPLICATE_WINDOW_DAYS = 7
 DUPLICATE_MIN_PREFIX_TOKENS = 3
 DUPLICATE_MIN_PREFIX_CHARS = 12
 ACTION_HISTORY_LIMIT = 100
+DAY_DIVIDER_COLOR = "#4BCCD8"
 _COPIED_TRANSACTIONS: list[TransactionDraft] = []
 
 
@@ -1059,6 +1060,23 @@ class LedgerTable(QTableView):
             return
         super().keyPressEvent(event)
 
+    @staticmethod
+    def day_boundary_rows(model) -> list[int]:
+        """Row indexes whose date differs from the row directly above them."""
+        if model is None:
+            return []
+        count = model.rowCount()
+        if count <= 1:
+            return []
+        boundaries: list[int] = []
+        previous_date = model.row_at(0).date
+        for row in range(1, count):
+            current_date = model.row_at(row).date
+            if current_date != previous_date:
+                boundaries.append(row)
+            previous_date = current_date
+        return boundaries
+
     def paintEvent(self, event):  # noqa: N802
         super().paintEvent(event)
         model = self.model()
@@ -1072,6 +1090,22 @@ class LedgerTable(QTableView):
                 self.emptyMessage,
             )
             p.end()
+            return
+        if model is None:
+            return
+        boundaries = self.day_boundary_rows(model)
+        if not boundaries:
+            return
+        painter = QPainter(self.viewport())
+        painter.setClipRect(event.rect())
+        painter.setPen(QPen(QColor(DAY_DIVIDER_COLOR), 1))
+        width = self.viewport().width()
+        for row in boundaries:
+            top = self.rowViewportPosition(row)
+            if top < 0 or top > self.viewport().height():
+                continue
+            painter.drawLine(0, top - 1, width - 1, top - 1)
+        painter.end()
 
 
 class LedgerSummary(QWidget):
