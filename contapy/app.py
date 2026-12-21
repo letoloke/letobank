@@ -42,6 +42,7 @@ from .theme import (
 from .shortcut_manager import install_shortcut_manager
 from .single_instance import SingleInstance
 from .widgets.startup import StartupDatabaseDialog
+from .wheel_guard import install_wheel_guard
 from .window_watermark import install_window_watermarks
 
 _LOGO_PATH = asset_dir() / "letobank-logo.png"
@@ -233,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
 
     install_window_watermarks(app)
     install_shortcut_manager(app)
+    install_wheel_guard(app)
 
     store = DataStore(database)
     window = MainWindow(store)
