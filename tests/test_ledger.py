@@ -40,7 +40,9 @@ from contapy.widgets.dialogs import BulkEditDialog, DateRangeDialog
 from contapy.widgets.ledger import (
     ACTION_HISTORY_LIMIT,
     COLUMN_KEYS,
+    COLUMNS_SETTING,
     COLUMN_ORDER_SETTING,
+    COLUMN_TOGGLE_KEYS,
     CUSTOM_RANGE,
     DATE,
     EXPENSE,
@@ -483,7 +485,7 @@ class LedgerColumnOrderTests(unittest.TestCase):
         self.assertEqual(self.visual_order(reopened), expected)
         self.assertEqual(
             reopened.model.headerData(MEMO, Qt.Orientation.Horizontal),
-            "Memo",
+            "Memo[11]",
         )
 
     def test_reset_column_order_restores_default(self) -> None:
@@ -514,6 +516,117 @@ class LedgerColumnOrderTests(unittest.TestCase):
         header.moveSection(header.visualIndex(MEMO), 0)
         self.assertTrue(self.window.table.isColumnHidden(NUMBER))
         self.assertEqual(header.logicalIndex(0), MEMO)
+
+
+class LedgerColumnShortcutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = DataStore(Path(self.tmp.name) / "column-keys.db", seed=False)
+        self.addCleanup(self.store.close)
+        self.account = self.store.add_account("Checking", "Bank", 1_000)
+        self.store.add_transaction(
+            TransactionDraft(
+                date=date.today().isoformat(),
+                account_id=self.account,
+                payee="Test",
+                category_id=None,
+                amount=-25,
+            )
+        )
+        self.window = LedgerWindow(self.store, self.account)
+        self.addCleanup(self.window.close)
+        self.window.show()
+        self.window.table.setFocus()
+        QTest.qWait(30)
+
+    def test_every_header_shows_its_bracketed_column_number(self) -> None:
+        for column in range(len(HEADERS)):
+            self.assertEqual(
+                self.window.model.headerData(
+                    column, Qt.Orientation.Horizontal
+                ),
+                f"{HEADERS[column]}[{column + 1}]",
+            )
+
+    def test_number_key_toggles_and_persists_column_visibility(self) -> None:
+        self.assertFalse(self.window.table.isColumnHidden(DATE))
+        self.assertTrue(self.window._column_actions[DATE].isChecked())
+
+        QTest.keyClick(self.window.table, Qt.Key.Key_1)
+        self.app.processEvents()
+        self.assertTrue(self.window.table.isColumnHidden(DATE))
+        self.assertNotIn(DATE, self.window._visible_columns)
+        self.assertFalse(self.window._column_actions[DATE].isChecked())
+        self.assertNotIn(
+            '"date"', self.store.get_setting(COLUMNS_SETTING, "")
+        )
+
+        QTest.keyClick(self.window.table, Qt.Key.Key_1)
+        self.app.processEvents()
+        self.assertFalse(self.window.table.isColumnHidden(DATE))
+        self.assertIn(DATE, self.window._visible_columns)
+        self.assertTrue(self.window._column_actions[DATE].isChecked())
+        self.assertIn(
+            '"date"', self.store.get_setting(COLUMNS_SETTING, "")
+        )
+
+    def test_all_column_keys_toggle_their_columns(self) -> None:
+        shortcuts = {
+            shortcut.key().toString(): shortcut
+            for shortcut in self.window.column_shortcuts.values()
+        }
+        self.assertEqual(set(shortcuts), set(COLUMN_TOGGLE_KEYS))
+        for column, sequence in enumerate(COLUMN_TOGGLE_KEYS):
+            if column in (EXPENSE, INCOME):
+                self.window._set_combined_amount(False)
+            self.assertFalse(
+                self.window.table.isColumnHidden(column), sequence
+            )
+            shortcuts[sequence].activated.emit()
+            self.app.processEvents()
+            self.assertTrue(
+                self.window.table.isColumnHidden(column), sequence
+            )
+            shortcuts[sequence].activated.emit()
+            self.app.processEvents()
+            self.assertFalse(
+                self.window.table.isColumnHidden(column), sequence
+            )
+
+    def test_column_keys_do_not_fire_while_typing_in_search(self) -> None:
+        self.window.search_edit.setFocus()
+        QTest.keyClicks(self.window.search_edit, "1")
+        self.app.processEvents()
+        self.assertEqual(self.window.search_edit.text(), "1")
+        self.assertFalse(self.window.table.isColumnHidden(DATE))
+        for shortcut in self.window.column_shortcuts.values():
+            self.assertEqual(
+                shortcut.context(),
+                Qt.ShortcutContext.WidgetWithChildrenShortcut,
+            )
+            self.assertIs(shortcut.parent(), self.window.table)
+
+    def test_combined_amount_mode_keeps_amount_keys_locked(self) -> None:
+        self.window._set_combined_amount(True)
+        QTest.keyClick(self.window.table, Qt.Key.Key_8)
+        self.app.processEvents()
+        self.assertFalse(self.window.table.isColumnHidden(EXPENSE))
+        self.assertTrue(self.window.table.isColumnHidden(INCOME))
+
+    def test_column_shortcuts_are_not_global(self) -> None:
+        other = LedgerWindow(self.store, self.account)
+        self.addCleanup(other.close)
+        self.assertIsNot(other.column_shortcuts[0].parent(), self.window.table)
+        self.window.table.setFocus()
+        QTest.keyClick(self.window.table, Qt.Key.Key_2)
+        self.app.processEvents()
+        self.assertTrue(self.window.table.isColumnHidden(PAYEE))
+        self.assertFalse(other.table.isColumnHidden(PAYEE))
 
 
 class LedgerDayDividerTests(unittest.TestCase):
@@ -995,7 +1108,7 @@ class LedgerHintTests(unittest.TestCase):
         tag_col = HEADERS.index("Tags")
         self.assertEqual(
             self.window.model.headerData(tag_col, Qt.Orientation.Horizontal),
-            "Tags",
+            "Tags[4]",
         )
         values = [
             self.window.model.data(self.window.model.index(index, tag_col))
@@ -1025,7 +1138,7 @@ class LedgerHintTests(unittest.TestCase):
             self.window.model.headerData(
                 NUMBER, Qt.Orientation.Horizontal
             ),
-            "Number",
+            "Number[6]",
         )
         numbers = [
             self.window.model.data(self.window.model.index(index, NUMBER))
@@ -1083,7 +1196,7 @@ class LedgerHintTests(unittest.TestCase):
             self.window.model.headerData(
                 EXPENSE, Qt.Orientation.Horizontal
             ),
-            "Amount",
+            "Amount[8]",
         )
         self.assertFalse(self.window.table.isColumnHidden(EXPENSE))
         self.assertTrue(self.window.table.isColumnHidden(INCOME))
@@ -1123,7 +1236,7 @@ class LedgerHintTests(unittest.TestCase):
             self.window.model.headerData(
                 EXPENSE, Qt.Orientation.Horizontal
             ),
-            "Expense",
+            "Expense[8]",
         )
         self.assertFalse(self.window.table.isColumnHidden(INCOME))
 

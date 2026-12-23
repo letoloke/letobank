@@ -96,11 +96,11 @@ class CreditCardSignTests(unittest.TestCase):
             payment = rows["Payment"]
             self.assertEqual(
                 model.headerData(EXPENSE, Qt.Orientation.Horizontal),
-                "Charge",
+                "Charge[8]",
             )
             self.assertEqual(
                 model.headerData(INCOME, Qt.Orientation.Horizontal),
-                "Payment",
+                "Payment[9]",
             )
             self.assertEqual(
                 model.data(model.index(charge, EXPENSE)), "$ 100.00"

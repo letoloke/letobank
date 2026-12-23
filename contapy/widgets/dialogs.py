@@ -5041,6 +5041,11 @@ SHORTCUT_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
             ("Ctrl+N", "New transaction"),
             ("Ctrl+D", "Inherit a new transaction from the selection"),
             (
+                "1–9, 0, -",
+                "Toggle ledger columns (matches the bracketed number in each "
+                "column header; 0 = 10, - = 11)",
+            ),
+            (
                 "283",
                 "Search amounts/text by number prefix; sign and cents are ignored",
             ),

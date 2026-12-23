@@ -134,6 +134,32 @@ COLUMN_KEYS = (
 )
 COLUMNS_SETTING = "ledger_columns"
 COLUMN_ORDER_SETTING = "ledger_column_order"
+COLUMN_TOGGLE_KEYS = (
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "0",
+    "-",
+)
+COLUMN_TOGGLE_KEY_CODES = {
+    Qt.Key.Key_1: DATE,
+    Qt.Key.Key_2: PAYEE,
+    Qt.Key.Key_3: CATEGORY,
+    Qt.Key.Key_4: TAGS,
+    Qt.Key.Key_5: SOURCE,
+    Qt.Key.Key_6: NUMBER,
+    Qt.Key.Key_7: STATUS,
+    Qt.Key.Key_8: EXPENSE,
+    Qt.Key.Key_9: INCOME,
+    Qt.Key.Key_0: BALANCE,
+    Qt.Key.Key_Minus: MEMO,
+}
 SOURCE_COLUMN_INTRO = "ledger_source_column_intro"
 MATCH_MODE_SETTING = "ledger_match_mode"
 MATCH_OPTIONS_SETTING = "ledger_match_options"
@@ -667,13 +693,14 @@ class LedgerModel(QAbstractTableModel):
             return None
         if role == Qt.ItemDataRole.DisplayRole:
             if section == EXPENSE and self.combined_amount:
-                return "Amount"
-            if self.credit_card:
-                if section == EXPENSE:
-                    return "Charge"
-                if section == INCOME:
-                    return "Payment"
-            return HEADERS[section]
+                label = "Amount"
+            elif self.credit_card and section == EXPENSE:
+                label = "Charge"
+            elif self.credit_card and section == INCOME:
+                label = "Payment"
+            else:
+                label = HEADERS[section]
+            return f"{label}[{section + 1}]"
         if role == Qt.ItemDataRole.TextAlignmentRole:
             if section in (EXPENSE, INCOME, BALANCE):
                 return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -2038,8 +2065,22 @@ class LedgerWindow(QMainWindow):
                 action.blockSignals(True)
                 action.setChecked(True)
                 action.blockSignals(False)
+        for col, action in self._column_actions.items():
+            action.blockSignals(True)
+            action.setChecked(col in self._visible_columns)
+            action.blockSignals(False)
+        self._sync_column_actions()
         self._apply_column_visibility()
         self._save_visible_columns()
+
+    def _toggle_column_visible(self, column: int) -> None:
+        if not 0 <= column < ROWS:
+            return
+        if self._combined_amount and column in (EXPENSE, INCOME):
+            return
+        self._set_column_visible(
+            column, column not in self._visible_columns
+        )
 
     def _show_all_columns(self) -> None:
         self._visible_columns = set(range(ROWS))
@@ -2171,6 +2212,16 @@ class LedgerWindow(QMainWindow):
         self.edit_key = QShortcut(QKeySequence("E"), self.table)
         self.edit_key.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.edit_key.activated.connect(self.act_edit.trigger)
+        self.column_shortcuts: dict[int, QShortcut] = {}
+        for column, sequence in enumerate(COLUMN_TOGGLE_KEYS):
+            shortcut = QShortcut(QKeySequence(sequence), self.table)
+            shortcut.setContext(
+                Qt.ShortcutContext.WidgetWithChildrenShortcut
+            )
+            shortcut.activated.connect(
+                lambda col=column: self._toggle_column_visible(col)
+            )
+            self.column_shortcuts[column] = shortcut
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         self.search_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
         self.search_shortcut.activated.connect(
@@ -2358,6 +2409,23 @@ class LedgerWindow(QMainWindow):
         return line
 
     # --------------------------------------------------------------- keyboard
+    def keyPressEvent(self, event):  # noqa: N802
+        if (
+            not event.isAutoRepeat()
+            and event.modifiers()
+            in (
+                Qt.KeyboardModifier.NoModifier,
+                Qt.KeyboardModifier.KeypadModifier,
+            )
+            and event.key() in COLUMN_TOGGLE_KEY_CODES
+        ):
+            self._toggle_column_visible(
+                COLUMN_TOGGLE_KEY_CODES[event.key()]
+            )
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
         QTimer.singleShot(0, self.focus_table)
