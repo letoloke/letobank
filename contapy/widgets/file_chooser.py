@@ -1450,6 +1450,7 @@ class FileChooserDialog(QDialog):
                 self._sort_key, self._sort_desc = remembered_sort
         self._entries: list[FileEntry] = []
         self._visible: list[FileEntry] = []
+        self._bookmark_rows: list[int] = []
         self._checked: set[Path] = set()
         self._name_edited = False
         self.result_paths: list[Path] = []
@@ -1493,6 +1494,7 @@ class FileChooserDialog(QDialog):
         self.resize(1180, 740)
         self._fit_to_screen()
         self.navigate(self.current_dir, select_path=initial_file)
+        self._select_first_bookmark()
         if self._save and initial_file is not None:
             self.filename_edit.setText(initial_file.name)
         self._update_footer()
@@ -1792,6 +1794,13 @@ class FileChooserDialog(QDialog):
 
     def _populate_sidebar(self) -> None:
         self.sidebar.clear()
+        self._bookmark_rows = []
+        bookmarks = chooser_bookmarks()
+        if bookmarks:
+            self.sidebar.add_header("Bookmarks")
+            for path in bookmarks:
+                self._bookmark_rows.append(self.sidebar.count())
+                self.sidebar.add_path(path.name or str(path), path, "star")
         self.sidebar.add_header("Quick Access")
         home = Path.home()
         shortcuts = [
@@ -1807,11 +1816,6 @@ class FileChooserDialog(QDialog):
         for label, path, icon in shortcuts:
             if path.is_dir():
                 self.sidebar.add_path(label, path, icon)
-        bookmarks = chooser_bookmarks()
-        if bookmarks:
-            self.sidebar.add_header("Bookmarks")
-            for path in bookmarks:
-                self.sidebar.add_path(path.name or str(path), path, "star")
         self.sidebar.add_header("Disks")
         seen: set[str] = set()
         for storage in QStorageInfo.mountedVolumes():
@@ -2057,6 +2061,21 @@ class FileChooserDialog(QDialog):
     def _focus_path(self) -> None:
         self.path_bar.path_edit.setFocus()
         self.path_bar.path_edit.selectAll()
+
+    def _select_first_bookmark(self) -> bool:
+        if not self._bookmark_rows:
+            return False
+        row = self._bookmark_rows[0]
+        item = self.sidebar.item(row)
+        if item is None:
+            return False
+        self.sidebar.blockSignals(True)
+        try:
+            self.sidebar.setCurrentRow(row)
+            self.sidebar.scrollToItem(item)
+        finally:
+            self.sidebar.blockSignals(False)
+        return True
 
     def _focus_sidebar(self) -> None:
         current = self.sidebar.currentItem()
@@ -2326,7 +2345,10 @@ class FileChooserDialog(QDialog):
             geometry = self.frameGeometry()
             geometry.moveCenter(screen.availableGeometry().center())
             self.move(geometry.topLeft())
-        self.table.setFocus()
+        if self._bookmark_rows and self._select_first_bookmark():
+            self.sidebar.setFocus(Qt.FocusReason.OtherFocusReason)
+        else:
+            self.table.setFocus()
 
 
 def choose_paths(

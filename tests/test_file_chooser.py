@@ -11,6 +11,7 @@ from unittest import mock
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtGui import QShortcut
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from contapy.config import (
@@ -22,6 +23,7 @@ from contapy.config import (
 )
 from contapy.theme import apply_theme
 from contapy.widgets.file_chooser import (
+    PATH_ROLE,
     FileChooserDialog,
     _parse_filters,
     choose_paths,
@@ -341,6 +343,43 @@ class FileChooserTests(unittest.TestCase):
             self.assertEqual(chooser_bookmarks(), [])
             self.assertFalse(dialog.sidebar.has_path(self.folder))
             self.assertIn("Removed bookmark", dialog.status_label.text())
+
+    def test_bookmarks_are_first_and_focused_when_opening(self) -> None:
+        accounts = (self.folder / "Accounts").resolve()
+        statements = (self.folder / "Statements").resolve()
+        with mock.patch(
+            "contapy.widgets.file_chooser.chooser_bookmarks",
+            return_value=[accounts, statements],
+        ):
+            dialog = self.dialog(filters="All files (*)")
+            dialog.show()
+            QTest.qWait(30)
+            self.addCleanup(dialog.close)
+
+            self.assertEqual(dialog.sidebar.item(0).text(), "Bookmarks")
+            self.assertEqual(
+                dialog.sidebar.item(1).data(PATH_ROLE), str(accounts)
+            )
+            self.assertEqual(
+                dialog.sidebar.item(2).data(PATH_ROLE), str(statements)
+            )
+            self.assertEqual(dialog.sidebar.item(3).text(), "Quick Access")
+            self.assertEqual(dialog.sidebar.currentRow(), 1)
+            self.assertTrue(dialog.sidebar.hasFocus())
+
+    def test_without_bookmarks_table_keeps_focus_on_open(self) -> None:
+        with mock.patch(
+            "contapy.widgets.file_chooser.chooser_bookmarks",
+            return_value=[],
+        ):
+            dialog = self.dialog(filters="All files (*)")
+            dialog.show()
+            QTest.qWait(30)
+            self.addCleanup(dialog.close)
+
+            self.assertEqual(dialog.sidebar.item(0).text(), "Quick Access")
+            self.assertFalse(dialog.sidebar.hasFocus())
+            self.assertTrue(dialog.table.hasFocus())
 
     def test_chooser_remembers_sort_per_key(self) -> None:
         config_home = self.folder / "config-home-sort"
