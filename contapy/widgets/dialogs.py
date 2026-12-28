@@ -5042,6 +5042,7 @@ SHORTCUT_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
             ("Ctrl+B", "Toggle remind on the selected transaction(s)"),
             ("Ctrl+Shift+C", "Copy the selected memo(s)"),
             ("Ctrl+Shift+A", "Copy the selected amount(s) with thousands separators"),
+            ("Ctrl+Shift+S", "Copy the selected transaction ID number(s)"),
             ("Ctrl+N", "New transaction"),
             ("Ctrl+D", "Inherit a new transaction from the selection"),
             (

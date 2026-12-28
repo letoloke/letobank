@@ -1676,6 +1676,37 @@ class LedgerHintTests(unittest.TestCase):
             self.window.act_copy_amount.shortcut().toString(), "Ctrl+Shift+A"
         )
 
+    def test_copy_transaction_id_uses_shortcut_and_system_clipboard(self) -> None:
+        rows = self.window.model.rows[:2]
+        self.assertEqual(len(rows), 2)
+        self.window._select_ids([row.id for row in rows])
+        QApplication.clipboard().setText("old")
+
+        self.assertEqual(
+            self.window.act_copy_id.shortcut().toString(), "Ctrl+Shift+S"
+        )
+        self.assertIn(
+            self.window.act_copy_id, self.window.table.actions()
+        )
+        self.assertTrue(self.window.act_copy_id.isEnabled())
+
+        self.window.copy_transaction_ids()
+
+        self.assertEqual(
+            QApplication.clipboard().text(),
+            "\n".join(str(row.id) for row in rows),
+        )
+        self.assertIn(
+            "2 transaction IDs copied", self.window.keyboard_hint.text()
+        )
+
+        self.window._select_ids([rows[0].id])
+        self.window.copy_transaction_ids()
+        self.assertEqual(
+            QApplication.clipboard().text(), str(rows[0].id)
+        )
+        self.assertIn(str(rows[0].id), self.window.keyboard_hint.text())
+
     def test_copy_and_paste_transaction_in_the_same_account(self) -> None:
         target = self.window.model.rows[0]
         before = {

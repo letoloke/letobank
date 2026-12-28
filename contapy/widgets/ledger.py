@@ -1795,12 +1795,22 @@ class LedgerWindow(QMainWindow):
         self.act_copy_amount.triggered.connect(
             lambda _checked=False: self.copy_amounts()
         )
+        self.act_copy_id = QAction("Copy Transaction ID", self)
+        self.act_copy_id.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        self.act_copy_id.setShortcutContext(
+            Qt.ShortcutContext.WidgetWithChildrenShortcut
+        )
+        self._toast_action(self.act_copy_id)
+        self.act_copy_id.triggered.connect(
+            lambda _checked=False: self.copy_transaction_ids()
+        )
 
         edit_menu = bar.addMenu("Edit")
         edit_menu.addAction(self.act_copy)
         edit_menu.addAction(self.act_paste)
         edit_menu.addAction(self.act_copy_memo)
         edit_menu.addAction(self.act_copy_amount)
+        edit_menu.addAction(self.act_copy_id)
         edit_menu.addSeparator()
         edit_menu.addAction(self.act_undo)
         edit_menu.addSeparator()
@@ -2205,6 +2215,7 @@ class LedgerWindow(QMainWindow):
             self.act_paste,
             self.act_copy_memo,
             self.act_copy_amount,
+            self.act_copy_id,
         ):
             self.table.addAction(action)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -3207,6 +3218,7 @@ class LedgerWindow(QMainWindow):
         self.act_copy.setEnabled(has_selection)
         self.act_copy_memo.setEnabled(has_selection)
         self.act_copy_amount.setEnabled(has_selection)
+        self.act_copy_id.setEnabled(has_selection)
         self.act_apply_rules_selected.setEnabled(has_selection)
         self.act_apply_rules_all.setEnabled(bool(self.model.rows))
         self.act_select_all.setEnabled(bool(self.model.rows))
@@ -3234,6 +3246,7 @@ class LedgerWindow(QMainWindow):
         menu.addAction(self.act_delete)
         menu.addSeparator()
         menu.addAction(self.act_copy)
+        menu.addAction(self.act_copy_id)
         menu.addAction(self.act_paste)
         menu.addSeparator()
         menu.addAction(self.act_select_all)
@@ -4057,6 +4070,21 @@ class LedgerWindow(QMainWindow):
         QApplication.clipboard().setText("\n".join(amounts))
         self._log_activity("Copied transaction amount")
         self._show_hint("Amount copied to clipboard")
+
+    def copy_transaction_ids(self) -> None:
+        """Copy the unique database ID number of each selected transaction."""
+        selected = self._selected_rows()
+        if not selected:
+            return
+        ids = [str(row.id) for row in selected]
+        QApplication.clipboard().setText("\n".join(ids))
+        self._log_activity("Copied transaction ID")
+        if len(ids) == 1:
+            self._show_hint(f"Transaction ID {ids[0]} copied to clipboard")
+        else:
+            self._show_hint(
+                f"{len(ids)} transaction IDs copied to clipboard"
+            )
 
     def paste_transactions(self) -> None:
         if not _COPIED_TRANSACTIONS:
