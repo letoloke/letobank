@@ -423,6 +423,54 @@ class ImportDialogTests(unittest.TestCase):
         self.assertIn("1 duplicate(s) not selected", dialog.status_label.text())
         dialog.deleteLater()
 
+    def test_small_amount_same_memo_is_duplicate_despite_date_or_cents(self) -> None:
+        seed = self.write_csv(
+            "small-seed.csv",
+            ["2031-01-01,-0.05,Tiny adjustment,Cafe"],
+        )
+        self.store.import_csv(seed, account_id=self.account.id)
+        target = self.write_csv(
+            "small-target.csv",
+            [
+                "2031-02-01,-0.04,Tiny adjustment,Cafe",
+                "2031-02-01,-0.06,Tiny adjustment,Cafe",
+                "2031-02-01,-0.01,Another adjustment,Cafe",
+            ],
+        )
+        dialog = self.dialog(target)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual(dialog.preview.item(0, 6).text(), "Duplicate")
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertNotEqual(dialog.preview.item(1, 6).text(), "Duplicate")
+        self.assertEqual(
+            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Checked
+        )
+        self.assertNotEqual(dialog.preview.item(2, 6).text(), "Duplicate")
+        self.assertEqual(dialog.skip_row_indexes(), {0})
+
+    def test_small_amount_same_memo_duplicates_within_one_import(self) -> None:
+        target = self.write_csv(
+            "small-batch.csv",
+            [
+                "2031-03-01,-0.03,Tiny fee,Cafe",
+                "2031-03-05,-0.02,Tiny fee,Cafe",
+            ],
+        )
+        dialog = self.dialog(target)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Checked
+        )
+        self.assertEqual(dialog.preview.item(1, 6).text(), "Duplicate")
+        self.assertEqual(
+            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertEqual(dialog.skip_row_indexes(), {1})
+
     def test_rule_rewritten_payee_still_detects_duplicate(self) -> None:
         self.store.add_rule(
             Rule(

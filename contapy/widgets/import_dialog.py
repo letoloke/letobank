@@ -39,6 +39,7 @@ from ..db import (
     duplicate_memos_match,
     import_amount_key,
     import_fingerprint,
+    is_small_duplicate_amount,
 )
 from ..models import Account, TransactionDraft
 from ..money import money
@@ -576,11 +577,11 @@ class CsvImportDialog(QDialog):
         self._update_bulk_buttons()
 
     def _refresh_preview(self, *_args) -> None:
+        account_ids = [account.id for account in self.accounts]
         existing, window_dates, memo_dates = (
-            self.store.import_duplicate_index(
-                [account.id for account in self.accounts]
-            )
+            self.store.import_duplicate_index(account_ids)
         )
+        small_memos = self.store.import_small_amount_memos(account_ids)
         accounts_by_id = {account.id: account for account in self.accounts}
         preview_rows: list[
             tuple[int, str, str, str, float, str, bool, str, bool]
@@ -629,6 +630,15 @@ class CsvImportDialog(QDialog):
                     )
                     if key in existing_index:
                         return True
+                    if (
+                        candidate_memo.strip()
+                        and is_small_duplicate_amount(stored_amount)
+                    ):
+                        for existing_memo in small_memos.get(account_id, ()):
+                            if duplicate_memos_match(
+                                candidate_memo, existing_memo
+                            ):
+                                return True
                     if window_days > 0 and target_day is not None:
                         window_key = import_amount_key(
                             account_id,
@@ -697,6 +707,8 @@ class CsvImportDialog(QDialog):
                         is_duplicate = matches_existing(
                             adjusted.payee, adjusted.memo
                         )
+                if memo.strip() and is_small_duplicate_amount(stored_amount):
+                    small_memos.setdefault(account_id, []).append(memo)
             status_text = self._preview_status(row)
             is_pending = status_is_pending(status_text)
             if (

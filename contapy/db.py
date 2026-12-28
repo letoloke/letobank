@@ -596,6 +596,7 @@ IMPORT_BACKUP_DIR_NAME = "import-backups"
 LAST_IMPORT_KEY = "last_import"
 ImportAmountKey = tuple[int, str, str, float]
 ImportFingerprint = tuple[int, str, str, str, float]
+SMALL_AMOUNT_DUPLICATE_LIMIT = 0.05
 
 
 def daily_backup_dir(db_path: str | Path) -> Path:
@@ -666,6 +667,14 @@ def import_amount_key(
         else:
             kind, text = "blank", ""
     return (int(account_id), kind, text, round(float(amount), 2))
+
+
+def is_small_duplicate_amount(amount: float) -> bool:
+    """Whether an amount is at or below the small-amount duplicate limit."""
+    return (
+        abs(round(float(amount), 2))
+        <= SMALL_AMOUNT_DUPLICATE_LIMIT + 1e-9
+    )
 
 
 def duplicate_memos_match(first: str, second: str) -> bool:
@@ -5813,6 +5822,34 @@ class DataStore:
     def import_fingerprints(self, account_ids: list[int] | None = None) -> set[ImportFingerprint]:
         """Fingerprints for duplicate detection during CSV import."""
         return self.import_duplicate_index(account_ids)[0]
+
+    def import_small_amount_memos(
+        self, account_ids: list[int] | None = None
+    ) -> dict[int, list[str]]:
+        """Memos of existing 0.05-or-less transactions grouped by account.
+
+        Tiny amounts are matched by memo alone during import, regardless of
+        posting date or small rounding differences between statements.
+        """
+        sql = (
+            "SELECT account_id, memo FROM transactions "
+            "WHERE TRIM(memo) != '' AND ABS(amount) <= ?"
+        )
+        params: list = [SMALL_AMOUNT_DUPLICATE_LIMIT + 1e-9]
+        if account_ids is not None:
+            ids = list(
+                dict.fromkeys(int(account_id) for account_id in account_ids)
+            )
+            if not ids:
+                return {}
+            sql += f" AND account_id IN ({','.join('?' * len(ids))})"
+            params.extend(ids)
+        memos: dict[int, list[str]] = {}
+        for row in self.conn.execute(sql, tuple(params)):
+            memos.setdefault(int(row["account_id"]), []).append(
+                str(row["memo"] or "")
+            )
+        return memos
 
     def import_csv(
         self,

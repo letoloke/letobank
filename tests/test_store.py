@@ -19,6 +19,7 @@ from contapy.db import (
     duplicate_memos_match,
     import_backup_dir,
     import_fingerprint,
+    is_small_duplicate_amount,
 )
 from contapy.models import SplitDraft, Template, TransactionDraft
 
@@ -590,6 +591,13 @@ class StoreTests(unittest.TestCase):
                 "",
             ),
         )
+
+    def test_small_duplicate_amount_limit_is_five_cents(self) -> None:
+        self.assertTrue(is_small_duplicate_amount(0.05))
+        self.assertTrue(is_small_duplicate_amount(-0.05))
+        self.assertTrue(is_small_duplicate_amount(0.0))
+        self.assertFalse(is_small_duplicate_amount(0.06))
+        self.assertFalse(is_small_duplicate_amount(-0.06))
 
     def test_duplicate_memo_containment_handles_bank_reference_wrappers(self) -> None:
         self.assertTrue(
