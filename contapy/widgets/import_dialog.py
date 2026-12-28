@@ -240,7 +240,13 @@ class CsvImportDialog(QDialog):
         mapping.setContentsMargins(0, 0, 0, 2)
         mapping.setHorizontalSpacing(14)
         mapping.setVerticalSpacing(6)
-        for index, (field, label, required) in enumerate(self.FIELDS):
+        required_fields = [
+            field for field, _label, required in self.FIELDS if required
+        ]
+        optional_fields = [
+            field for field, _label, required in self.FIELDS if not required
+        ]
+        for _index, (field, label, required) in enumerate(self.FIELDS):
             cell = QWidget()
             cell_layout = QHBoxLayout(cell)
             cell_layout.setContentsMargins(0, 0, 0, 0)
@@ -267,7 +273,12 @@ class CsvImportDialog(QDialog):
             cell_layout.addWidget(combo, 1)
             self.field_combos[field] = combo
             self.mapping_cells[field] = cell
-            mapping.addWidget(cell, index // 3, index % 3)
+            if required:
+                position = required_fields.index(field)
+                mapping.addWidget(cell, 0, position)
+            else:
+                position = optional_fields.index(field)
+                mapping.addWidget(cell, 1 + position // 3, position % 3)
         root.addLayout(mapping)
         self._apply_mapping_visibility()
 

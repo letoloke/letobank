@@ -100,6 +100,33 @@ class ImportDialogTests(unittest.TestCase):
         # Hidden optional mappings still take part in the import plan.
         self.assertEqual(dialog.current_mapping()["payee"], "Beneficiario")
 
+    def test_date_amount_and_memo_share_one_mapping_row(self) -> None:
+        target = self.write_csv("same-row.csv", ["2031-01-01,10,Coffee,Shop"])
+        dialog = self.dialog(target)
+        self.addCleanup(dialog.close)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        self.app.processEvents()
+
+        date_cell = dialog.mapping_cells["date"]
+        amount_cell = dialog.mapping_cells["amount"]
+        memo_cell = dialog.mapping_cells["memo"]
+        self.assertEqual(date_cell.geometry().center().y(), amount_cell.geometry().center().y())
+        self.assertEqual(date_cell.geometry().center().y(), memo_cell.geometry().center().y())
+        self.assertLess(
+            date_cell.geometry().center().x(), amount_cell.geometry().center().x()
+        )
+        self.assertLess(
+            amount_cell.geometry().center().x(), memo_cell.geometry().center().x()
+        )
+
+        dialog.unmapped_toggle.click()
+        self.app.processEvents()
+        self.assertGreater(
+            dialog.mapping_cells["payee"].geometry().center().y(),
+            date_cell.geometry().center().y(),
+        )
+
     def test_toggle_reveals_and_rehides_optional_fields(self) -> None:
         target = self.write_csv("toggle.csv", ["2031-01-01,10,Coffee,Shop"])
         dialog = self.dialog(target)
