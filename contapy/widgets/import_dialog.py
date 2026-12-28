@@ -65,7 +65,7 @@ class CsvImportDialog(QDialog):
         ("date", "Date", True),
         ("amount", "Amount", True),
         ("payee", "Payee", False),
-        ("memo", "Memo", False),
+        ("memo", "Memo", True),
         ("payment", "Payment", False),
         ("number", "Number", False),
         ("category", "Category", False),
@@ -214,12 +214,13 @@ class CsvImportDialog(QDialog):
         title.setFont(font(12, 600))
         mapping_title.addWidget(title)
         mapping_title.addStretch(1)
-        self.unmapped_toggle = QPushButton("Show unmapped fields")
+        self.unmapped_toggle = QPushButton("Show optional fields")
         self.unmapped_toggle.setCheckable(True)
         self.unmapped_toggle.setFont(font(11, 400))
         self.unmapped_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.unmapped_toggle.setToolTip(
-            "Reveal optional fields that have no source column mapped yet."
+            "Reveal optional mapping fields such as Payee, Category, Tags, "
+            "Payment, Number, Account and status flags."
         )
         self.unmapped_toggle.toggled.connect(self._toggle_unmapped_fields)
         mapping_title.addWidget(self.unmapped_toggle)
@@ -433,12 +434,11 @@ class CsvImportDialog(QDialog):
         required = {
             field for field, _label, is_required in self.FIELDS if is_required
         }
-        has_unmapped = False
         for field, combo in self.field_combos.items():
-            mapped = bool(combo.currentData())
-            if not mapped:
-                has_unmapped = True
-            visible = mapped or field in required or self._show_unmapped
+            # Only necessary fields are visible by default; optional mappings
+            # stay hidden behind the toggle. Required fields stay visible even
+            # when unmapped so non-standard headers can still be corrected.
+            visible = field in required or self._show_unmapped
             combo.setVisible(visible)
             cell = self.mapping_cells.get(field)
             if cell is not None:
@@ -448,11 +448,13 @@ class CsvImportDialog(QDialog):
             self.unmapped_toggle.setChecked(self._show_unmapped)
             self.unmapped_toggle.blockSignals(False)
             self.unmapped_toggle.setText(
-                "Hide unmapped fields"
+                "Hide optional fields"
                 if self._show_unmapped
-                else "Show unmapped fields"
+                else "Show optional fields"
             )
-            self.unmapped_toggle.setVisible(has_unmapped)
+            self.unmapped_toggle.setVisible(
+                any(field not in required for field in self.field_combos)
+            )
 
     def _update_mapping_status(self) -> None:
         if self._mapping_dirty:
@@ -981,7 +983,9 @@ class CsvImportDialog(QDialog):
             self.status_label.setStyleSheet(f"color:{C.ORANGE};")
             return
         if self.plan.missing_required:
-            self.status_label.setText("Map both Date and Amount to continue.")
+            self.status_label.setText(
+                "Map Date, Amount and Memo to continue."
+            )
             self.status_label.setStyleSheet(f"color:{C.ORANGE};")
             return
         if selected == 0 and (unchecked_duplicates or unchecked_pending):

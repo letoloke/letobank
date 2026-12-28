@@ -88,7 +88,7 @@ FIELD_ALIASES: dict[str, set[str]] = {
     "status": {"status", "estado"},
 }
 
-REQUIRED_FIELDS = ("date", "amount")
+REQUIRED_FIELDS = ("date", "amount", "memo")
 _DATE_FORMATS = (
     "%Y-%m-%d",
     "%Y/%m/%d",

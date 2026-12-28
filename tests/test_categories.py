@@ -303,9 +303,9 @@ class SubcategoryStoreTests(unittest.TestCase):
     def test_import_creates_categories_from_typed_text(self) -> None:
         path = Path(self.tmp.name) / "typed.csv"
         path.write_text(
-            "date,amount,payee,category\n"
-            "2026-11-06,-50.00,Store,comida:despensa\n"
-            "2026-11-06,-12.00,Cafe,comida\n",
+            "date,amount,payee,memo,category\n"
+            "2026-11-06,-50.00,Store,Groceries,comida:despensa\n"
+            "2026-11-06,-12.00,Cafe,Coffee,comida\n",
             encoding="utf-8",
         )
         added, _skipped, _duplicates = self.store.import_csv(
@@ -324,8 +324,8 @@ class SubcategoryStoreTests(unittest.TestCase):
     def test_import_leaves_invalid_category_text_uncategorized(self) -> None:
         path = Path(self.tmp.name) / "invalid.csv"
         path.write_text(
-            "date,amount,payee,category\n"
-            "2026-11-06,-9.00,Store,:\n",
+            "date,amount,payee,memo,category\n"
+            "2026-11-06,-9.00,Store,Unclear,:\n",
             encoding="utf-8",
         )
         added, _skipped, _duplicates = self.store.import_csv(

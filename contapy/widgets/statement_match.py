@@ -202,8 +202,8 @@ def load_statement_document(
             plan = read_csv_plan(plan_path)
             if plan.missing_required:
                 raise ValueError(
-                    "This document does not contain readable Date and Amount "
-                    "columns."
+                    "This document does not contain readable Date, Amount and "
+                    "Memo columns."
                 )
             invert = (
                 _matches_credit_card_source(source_key)

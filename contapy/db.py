@@ -5934,7 +5934,8 @@ class DataStore:
             missing = ", ".join(plan.missing_required)
             raise ValueError(
                 f"Could not find the required {missing} column(s) in the CSV. "
-                "Supported names include Date/Fecha and Amount/Importe."
+                "Supported names include Date/Fecha, Amount/Importe and "
+                "Memo/Concepto/Descripción."
             )
         added = 0
         skipped = 0

@@ -70,15 +70,16 @@ class ImportDialogTests(unittest.TestCase):
         self.assertGreaterEqual(dialog.account_combo.minimumHeight(), 38)
         dialog.deleteLater()
 
-    def test_unmapped_mapping_fields_are_hidden(self) -> None:
+    def test_only_required_mapping_fields_are_visible(self) -> None:
         target = self.write_csv("mapping.csv", ["2031-01-01,10,Coffee,Shop"])
         dialog = self.dialog(target)
         self.addCleanup(dialog.deleteLater)
 
-        for field in ("date", "amount", "payee", "memo"):
+        for field in ("date", "amount", "memo"):
             self.assertFalse(dialog.mapping_cells[field].isHidden(), field)
             self.assertFalse(dialog.field_combos[field].isHidden(), field)
         for field in (
+            "payee",
             "payment",
             "number",
             "category",
@@ -95,18 +96,21 @@ class ImportDialogTests(unittest.TestCase):
             self.assertTrue(dialog.mapping_cells[field].isHidden(), field)
             self.assertTrue(dialog.field_combos[field].isHidden(), field)
         self.assertFalse(dialog.unmapped_toggle.isHidden())
-        self.assertEqual(dialog.unmapped_toggle.text(), "Show unmapped fields")
+        self.assertEqual(dialog.unmapped_toggle.text(), "Show optional fields")
+        # Hidden optional mappings still take part in the import plan.
+        self.assertEqual(dialog.current_mapping()["payee"], "Beneficiario")
 
-    def test_toggle_reveals_and_rehides_unmapped_fields(self) -> None:
+    def test_toggle_reveals_and_rehides_optional_fields(self) -> None:
         target = self.write_csv("toggle.csv", ["2031-01-01,10,Coffee,Shop"])
         dialog = self.dialog(target)
         self.addCleanup(dialog.deleteLater)
 
         dialog.unmapped_toggle.click()
         self.assertTrue(dialog._show_unmapped)
+        self.assertFalse(dialog.mapping_cells["payee"].isHidden())
         self.assertFalse(dialog.mapping_cells["category"].isHidden())
         self.assertFalse(dialog.field_combos["category"].isHidden())
-        self.assertEqual(dialog.unmapped_toggle.text(), "Hide unmapped fields")
+        self.assertEqual(dialog.unmapped_toggle.text(), "Hide optional fields")
 
         combo = dialog.field_combos["category"]
         combo.setCurrentIndex(combo.findData("Memo"))
@@ -115,12 +119,15 @@ class ImportDialogTests(unittest.TestCase):
 
         dialog.unmapped_toggle.click()
         self.assertFalse(dialog._show_unmapped)
-        self.assertFalse(dialog.mapping_cells["category"].isHidden())
-        self.assertTrue(dialog.mapping_cells["tags"].isHidden())
-
-        combo.setCurrentIndex(combo.findData(""))
+        self.assertTrue(dialog.mapping_cells["payee"].isHidden())
         self.assertTrue(dialog.mapping_cells["category"].isHidden())
-        self.assertTrue(dialog.field_combos["category"].isHidden())
+        self.assertTrue(dialog.mapping_cells["tags"].isHidden())
+        self.assertFalse(dialog.mapping_cells["memo"].isHidden())
+
+        dialog.unmapped_toggle.click()
+        self.assertFalse(dialog.mapping_cells["category"].isHidden())
+        combo.setCurrentIndex(combo.findData(""))
+        self.assertEqual(dialog.current_mapping().get("category"), None)
 
     def test_unmapped_required_fields_stay_visible(self) -> None:
         path = self.folder / "unknown-headers.csv"
@@ -130,13 +137,37 @@ class ImportDialogTests(unittest.TestCase):
 
         self.assertFalse(dialog.mapping_cells["date"].isHidden())
         self.assertFalse(dialog.mapping_cells["amount"].isHidden())
+        self.assertFalse(dialog.mapping_cells["memo"].isHidden())
         self.assertTrue(dialog.mapping_cells["payee"].isHidden())
-        self.assertTrue(dialog.mapping_cells["memo"].isHidden())
         self.assertFalse(dialog.unmapped_toggle.isHidden())
 
         combo = dialog.field_combos["date"]
         combo.setCurrentIndex(combo.findData("Foo"))
         self.assertEqual(dialog.current_mapping()["date"], "Foo")
+
+    def test_memo_is_required_for_mapping_and_import(self) -> None:
+        path = self.folder / "no-memo.csv"
+        path.write_text(
+            "Fecha,Importe,Beneficiario\n2031-01-01,10,Shop\n",
+            encoding="utf-8",
+        )
+        dialog = self.dialog(path)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual(dialog.plan.missing_required, ["memo"])
+        self.assertFalse(dialog.mapping_cells["memo"].isHidden())
+        self.assertTrue(dialog.mapping_cells["payee"].isHidden())
+        self.assertFalse(dialog.import_button.isEnabled())
+        self.assertIn("Date, Amount and Memo", dialog.status_label.text())
+
+        with self.assertRaises(ValueError) as caught:
+            self.store.import_csv(path, account_id=self.account.id)
+        self.assertIn("memo", str(caught.exception).lower())
+
+        combo = dialog.field_combos["memo"]
+        combo.setCurrentIndex(combo.findData("Beneficiario"))
+        self.assertEqual(dialog.current_mapping()["memo"], "Beneficiario")
+        self.assertNotIn("memo", dialog.plan.missing_required)
 
     def test_multiple_documents_use_the_supplied_heading(self) -> None:
         from contapy.csv_io import combine_csv_documents
