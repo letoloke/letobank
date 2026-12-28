@@ -597,6 +597,7 @@ LAST_IMPORT_KEY = "last_import"
 ImportAmountKey = tuple[int, str, str, float]
 ImportFingerprint = tuple[int, str, str, str, float]
 SMALL_AMOUNT_DUPLICATE_LIMIT = 0.05
+IMPORT_AMOUNT_TOLERANCE = 0.05
 
 
 def daily_backup_dir(db_path: str | Path) -> Path:
@@ -5850,6 +5851,30 @@ class DataStore:
                 str(row["memo"] or "")
             )
         return memos
+
+    def import_near_amount_rows(
+        self, account_ids: list[int] | None = None
+    ) -> dict[tuple[int, str], list[tuple[float, str]]]:
+        """Existing dated memo rows used for cent-tolerance deduplication."""
+        sql = (
+            "SELECT account_id, date, amount, memo FROM transactions "
+            "WHERE TRIM(memo) != ''"
+        )
+        params: list = []
+        if account_ids is not None:
+            ids = list(
+                dict.fromkeys(int(account_id) for account_id in account_ids)
+            )
+            if not ids:
+                return {}
+            sql += f" AND account_id IN ({','.join('?' * len(ids))})"
+            params.extend(ids)
+        rows: dict[tuple[int, str], list[tuple[float, str]]] = {}
+        for row in self.conn.execute(sql, tuple(params)):
+            rows.setdefault(
+                (int(row["account_id"]), str(row["date"])), []
+            ).append((float(row["amount"]), str(row["memo"] or "")))
+        return rows
 
     def import_csv(
         self,

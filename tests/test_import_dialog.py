@@ -451,6 +451,57 @@ class ImportDialogTests(unittest.TestCase):
         self.assertNotEqual(dialog.preview.item(2, 6).text(), "Duplicate")
         self.assertEqual(dialog.skip_row_indexes(), {0})
 
+    def test_same_memo_date_and_amount_within_cents_is_duplicate(self) -> None:
+        memo = (
+            "HM34DTDPXP - Antillas-Ballena - Reservación - Mar Pena Torres"
+        )
+        seed = self.write_csv(
+            "rounding-seed.csv",
+            [f"2031-11-30,-5259.99,{memo},Mar Pena Torres"],
+        )
+        self.store.import_csv(seed, account_id=self.account.id)
+        target = self.write_csv(
+            "rounding-target.csv",
+            [
+                f"2031-11-30,-5260.00,{memo},Mar Pena Torres",
+                f"2031-11-30,-5260.05,{memo},Mar Pena Torres",
+                f"2031-12-01,-5260.00,{memo},Mar Pena Torres",
+            ],
+        )
+        dialog = self.dialog(target)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual(dialog.preview.item(0, 6).text(), "Duplicate")
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertNotEqual(dialog.preview.item(1, 6).text(), "Duplicate")
+        self.assertEqual(
+            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Checked
+        )
+        self.assertNotEqual(dialog.preview.item(2, 6).text(), "Duplicate")
+        self.assertEqual(dialog.skip_row_indexes(), {0})
+
+    def test_same_memo_date_and_cents_duplicates_within_one_import(self) -> None:
+        target = self.write_csv(
+            "rounding-batch.csv",
+            [
+                "2031-11-30,-100.01,Same purchase,Shop",
+                "2031-11-30,-100.00,Same purchase,Shop",
+            ],
+        )
+        dialog = self.dialog(target)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertEqual(
+            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Checked
+        )
+        self.assertEqual(dialog.preview.item(1, 6).text(), "Duplicate")
+        self.assertEqual(
+            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Unchecked
+        )
+        self.assertEqual(dialog.skip_row_indexes(), {1})
+
     def test_small_amount_same_memo_duplicates_within_one_import(self) -> None:
         target = self.write_csv(
             "small-batch.csv",

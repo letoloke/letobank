@@ -35,6 +35,7 @@ from ..csv_io import (
 )
 from ..dates import format_date
 from ..db import (
+    IMPORT_AMOUNT_TOLERANCE,
     DataStore,
     duplicate_memos_match,
     import_amount_key,
@@ -582,6 +583,7 @@ class CsvImportDialog(QDialog):
             self.store.import_duplicate_index(account_ids)
         )
         small_memos = self.store.import_small_amount_memos(account_ids)
+        near_rows = self.store.import_near_amount_rows(account_ids)
         accounts_by_id = {account.id: account for account in self.accounts}
         preview_rows: list[
             tuple[int, str, str, str, float, str, bool, str, bool]
@@ -630,6 +632,18 @@ class CsvImportDialog(QDialog):
                     )
                     if key in existing_index:
                         return True
+                    if candidate_memo.strip():
+                        for existing_amount, existing_memo in near_rows.get(
+                            (account_id, date_text), ()
+                        ):
+                            if (
+                                abs(round(stored_amount - existing_amount, 2))
+                                <= IMPORT_AMOUNT_TOLERANCE + 1e-9
+                                and duplicate_memos_match(
+                                    candidate_memo, existing_memo
+                                )
+                            ):
+                                return True
                     if (
                         candidate_memo.strip()
                         and is_small_duplicate_amount(stored_amount)
@@ -707,8 +721,12 @@ class CsvImportDialog(QDialog):
                         is_duplicate = matches_existing(
                             adjusted.payee, adjusted.memo
                         )
-                if memo.strip() and is_small_duplicate_amount(stored_amount):
-                    small_memos.setdefault(account_id, []).append(memo)
+                if not is_duplicate and memo.strip():
+                    near_rows.setdefault((account_id, date_text), []).append(
+                        (stored_amount, memo)
+                    )
+                    if is_small_duplicate_amount(stored_amount):
+                        small_memos.setdefault(account_id, []).append(memo)
             status_text = self._preview_status(row)
             is_pending = status_is_pending(status_text)
             if (
