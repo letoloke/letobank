@@ -13,6 +13,7 @@ a = Analysis(
     binaries=[],
     datas=[
         ("contapy/assets", "contapy/assets"),
+        ("README.md", "."),
     ],
     hiddenimports=["pypdf", "segno"],
     hookspath=[],

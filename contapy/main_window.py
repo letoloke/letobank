@@ -83,6 +83,7 @@ from .widgets.dialogs import (
     AccountDialog,
     CategoriesDialog,
     CategoryTransactionsDialog,
+    KnowledgeBaseDialog,
     PreferencesDialog,
     ShortcutsDialog,
     TransactionDialog,
@@ -303,6 +304,10 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(self.act_export)
 
         help_menu = bar.addMenu("Help")
+        self.act_knowledge = self._action(
+            "Knowledge Base (?)", self.show_knowledge
+        )
+        help_menu.addAction(self.act_knowledge)
         self.act_shortcuts = self._action(
             "Keyboard Shortcuts", self.show_shortcuts, "Ctrl+K"
         )
@@ -332,6 +337,27 @@ class MainWindow(QMainWindow):
             in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.AltModifier)
         ):
             self.toggle_menu_bar()
+            event.accept()
+            return
+        if (
+            not event.isAutoRepeat()
+            and (
+                (
+                    event.key() == Qt.Key.Key_Question
+                    and event.modifiers()
+                    in (
+                        Qt.KeyboardModifier.NoModifier,
+                        Qt.KeyboardModifier.ShiftModifier,
+                    )
+                )
+                or (
+                    event.key() == Qt.Key.Key_Slash
+                    and event.modifiers()
+                    == Qt.KeyboardModifier.ShiftModifier
+                )
+            )
+        ):
+            self.show_knowledge()
             event.accept()
             return
         super().keyPressEvent(event)
@@ -2048,6 +2074,9 @@ class MainWindow(QMainWindow):
             "Exported transactions", f"{count} · {Path(path).name}"
         )
         self.show_toast(f"Exported {count} transactions")
+
+    def show_knowledge(self) -> None:
+        KnowledgeBaseDialog(self).exec()
 
     def show_shortcuts(self) -> None:
         ShortcutsDialog(self).exec()

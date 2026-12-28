@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMenu,
     QMessageBox,
     QPushButton,
@@ -59,6 +60,7 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTextBrowser,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -131,6 +133,7 @@ from ..money import friendly_date, money
 from ..portal import choose_directory, choose_file, save_file
 from ..sound import play_sound
 from ..search_text import fold_search
+from ..knowledge import KnowledgeArticle, article_snippet, parse_articles, search_articles
 from ..theme import (
     C,
     CLEARED,
@@ -4997,6 +5000,7 @@ SHORTCUT_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         "Global",
         [
             ("Ctrl+K", "Show this shortcut list"),
+            ("?", "Search the knowledge base and documentation"),
             ("Alt", "Show or hide the menu bar"),
             ("Ctrl+N", "New transaction"),
             ("Ctrl+Shift+N", "New account"),
@@ -5171,8 +5175,9 @@ class ShortcutsDialog(QDialog):
         root.addWidget(heading)
 
         subtitle = QLabel(
-            f"Press Ctrl+K anywhere in {APP_NAME} to open this list. Type below to "
-            "filter by context, key or action; Esc closes."
+            f"Press Ctrl+K anywhere in {APP_NAME} to open this list, or press ? "
+            "to search the knowledge base. Type below to filter by context, key "
+            "or action; Esc closes."
         )
         subtitle.setWordWrap(True)
         subtitle.setFont(font(13, 400))
@@ -5237,3 +5242,153 @@ class ShortcutsDialog(QDialog):
         return sum(
             not self.table.isRowHidden(row) for row in range(self.table.rowCount())
         )
+
+class KnowledgeBaseDialog(QDialog):
+    """Searchable documentation browser opened with the ? key."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Knowledge Base")
+        self.setModal(True)
+        self.setMinimumSize(820, 600)
+        self.resize(980, 680)
+        self.articles: list[KnowledgeArticle] = parse_articles()
+        self._matches: list[KnowledgeArticle] = []
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 16)
+        root.setSpacing(10)
+
+        heading = QLabel("Knowledge Base")
+        heading.setFont(font(18, 600))
+        root.addWidget(heading)
+
+        subtitle = QLabel(
+            f"Press ? anywhere in {APP_NAME} to search the docs. Type one or "
+            "more words such as “revert import”; Esc closes."
+        )
+        subtitle.setWordWrap(True)
+        subtitle.setFont(font(13, 400))
+        subtitle.setStyleSheet(f"color:{C.MUTED};")
+        root.addWidget(subtitle)
+
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText(
+            "Search the documentation… e.g. revert an import"
+        )
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setFont(font(14, 400))
+        self.search_edit.setMinimumHeight(38)
+        root.addWidget(self.search_edit)
+
+        self.summary_label = QLabel()
+        self.summary_label.setFont(font(11, 400))
+        self.summary_label.setStyleSheet(f"color:{C.MUTED_DARK};")
+        root.addWidget(self.summary_label)
+
+        split = QHBoxLayout()
+        split.setSpacing(10)
+        self.results = QListWidget()
+        self.results.setObjectName("knowledgeResults")
+        self.results.setMinimumWidth(270)
+        self.results.setMaximumWidth(360)
+        self.results.setWordWrap(True)
+        self.results.setSpacing(2)
+        self.results.setFont(font(12, 400))
+        split.addWidget(self.results, 0)
+
+        self.content = QTextBrowser()
+        self.content.setObjectName("knowledgeContent")
+        self.content.setOpenExternalLinks(True)
+        self.content.setFont(font(13, 400))
+        self.content.setStyleSheet(
+            f"QTextBrowser {{ background:{C.PANEL}; color:{C.TEXT};"
+            f" border:1px solid {C.LIST_BORDER}; border-radius:{radius(4)};"
+            " padding:10px; }"
+        )
+        self.content.document().setDefaultStyleSheet(
+            f"body {{ color:{C.TEXT}; }}"
+            f"h1, h2, h3, h4 {{ color:{C.TITLE}; }}"
+            f"a {{ color:{C.ACCENT_LIGHT}; }}"
+            f"code {{ color:{C.ACCENT}; }}"
+        )
+        split.addWidget(self.content, 1)
+        root.addLayout(split, 1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        close = QPushButton("Close")
+        close.setAutoDefault(False)
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
+        root.addLayout(buttons)
+
+        self.search_edit.textChanged.connect(self.search)
+        self.search_edit.installEventFilter(self)
+        self.results.currentRowChanged.connect(self._show_current)
+        self.search_edit.setFocus()
+        self.search("")
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        if (
+            obj is self.search_edit
+            and event.type() == QEvent.Type.KeyPress
+            and event.key() in (Qt.Key.Key_Down, Qt.Key.Key_PageDown)
+            and self.results.count()
+        ):
+            self.results.setFocus(Qt.FocusReason.ShortcutFocusReason)
+            if self.results.currentRow() < 0:
+                self.results.setCurrentRow(0)
+            return True
+        return super().eventFilter(obj, event)
+
+    def search(self, query: str | None = None) -> list[KnowledgeArticle]:
+        """Filter the docs and display the best matching article."""
+        if query is None:
+            query = self.search_edit.text()
+        matches = search_articles(query, self.articles)
+        self._matches = matches
+        self.results.blockSignals(True)
+        self.results.clear()
+        for article in matches:
+            item = QListWidgetItem(article.display_title)
+            snippet = article_snippet(article, query)
+            item.setToolTip(
+                f"{article.breadcrumb}\n{snippet}"
+                if snippet
+                else article.breadcrumb
+            )
+            item.setData(Qt.ItemDataRole.UserRole, article.order)
+            self.results.addItem(item)
+        self.results.blockSignals(False)
+
+        if not query.strip():
+            self.summary_label.setText(
+                f"{len(matches)} documentation topics — type to search"
+            )
+        elif matches:
+            self.summary_label.setText(
+                f"{len(matches)} matching topic(s) — use ↑/↓ to browse"
+            )
+        else:
+            self.summary_label.setText(
+                "No matching topics — try fewer or different words"
+            )
+
+        if matches:
+            self.results.setCurrentRow(0)
+            self._show_current(0)
+        else:
+            self.content.setHtml(
+                f"<p style='color:{C.MUTED};'>No matching documentation. "
+                "Try a shorter search or different keywords.</p>"
+            )
+        return matches
+
+    def _show_current(self, row: int) -> None:
+        if not (0 <= row < len(self._matches)):
+            return
+        article = self._matches[row]
+        self.content.setMarkdown(f"# {article.title}\n\n{article.body}")
+        self.content.verticalScrollBar().setValue(0)
