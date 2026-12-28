@@ -281,7 +281,8 @@ CREATE TABLE IF NOT EXISTS transactions (
     tags        TEXT NOT NULL DEFAULT '',
     source      TEXT NOT NULL DEFAULT '',
     transfer_id TEXT,
-    uuid        TEXT
+    uuid        TEXT,
+    sort_order  INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS transaction_splits (
@@ -814,6 +815,11 @@ class DataStore:
             self.conn.execute("ALTER TABLE transactions ADD COLUMN transfer_id TEXT")
         if "uuid" not in columns:
             self.conn.execute("ALTER TABLE transactions ADD COLUMN uuid TEXT")
+        if "sort_order" not in columns:
+            self.conn.execute(
+                "ALTER TABLE transactions ADD COLUMN sort_order "
+                "INTEGER NOT NULL DEFAULT 0"
+            )
         view_columns = {
             row[1]
             for row in self.conn.execute(
@@ -4540,6 +4546,24 @@ class DataStore:
         self._mark_modified(*transaction_ids)
         self._notify_transaction_changed()
 
+    def reorder_transactions(self, ordered_ids: list[int]) -> None:
+        """Persist a manual within-day order for ledger transactions.
+
+        ``ordered_ids`` is ordered from the lowest canonical position to the
+        highest; the ledger applies it according to the active Date sort
+        direction.
+        """
+        ids = [int(transaction_id) for transaction_id in ordered_ids]
+        if not ids:
+            return
+        for order, transaction_id in enumerate(ids):
+            self.conn.execute(
+                "UPDATE transactions SET sort_order=? WHERE id=?",
+                (order, transaction_id),
+            )
+        self.conn.commit()
+        self._notify_transaction_changed()
+
     def update_transaction_flags(
         self,
         transaction_ids: list[int],
@@ -4783,6 +4807,9 @@ class DataStore:
             transfer_id=transfer_id,
             transfer_label=transfer_label,
             balance=balance,
+            sort_order=int(r["sort_order"] or 0)
+            if "sort_order" in r.keys()
+            else 0,
         )
 
     def ledger_rows(self, account_id: int) -> list[TransactionRow]:

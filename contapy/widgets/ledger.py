@@ -1804,6 +1804,24 @@ class LedgerWindow(QMainWindow):
         self.act_copy_id.triggered.connect(
             lambda _checked=False: self.copy_transaction_ids()
         )
+        self.act_move_up = QAction("Move Transaction Up", self)
+        self.act_move_up.setShortcut(QKeySequence("Shift+Up"))
+        self.act_move_up.setShortcutContext(
+            Qt.ShortcutContext.WidgetWithChildrenShortcut
+        )
+        self._toast_action(self.act_move_up)
+        self.act_move_up.triggered.connect(
+            lambda _checked=False: self._move_selected_transaction(-1)
+        )
+        self.act_move_down = QAction("Move Transaction Down", self)
+        self.act_move_down.setShortcut(QKeySequence("Shift+Down"))
+        self.act_move_down.setShortcutContext(
+            Qt.ShortcutContext.WidgetWithChildrenShortcut
+        )
+        self._toast_action(self.act_move_down)
+        self.act_move_down.triggered.connect(
+            lambda _checked=False: self._move_selected_transaction(1)
+        )
 
         edit_menu = bar.addMenu("Edit")
         edit_menu.addAction(self.act_copy)
@@ -1819,6 +1837,9 @@ class LedgerWindow(QMainWindow):
         edit_menu.addAction(self.act_create_template)
         edit_menu.addAction(self.act_inherit)
         edit_menu.addAction(self.act_delete)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.act_move_up)
+        edit_menu.addAction(self.act_move_down)
         edit_menu.addSeparator()
         edit_menu.addAction(self.act_select_all)
 
@@ -2216,6 +2237,8 @@ class LedgerWindow(QMainWindow):
             self.act_copy_memo,
             self.act_copy_amount,
             self.act_copy_id,
+            self.act_move_up,
+            self.act_move_down,
         ):
             self.table.addAction(action)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -2668,7 +2691,7 @@ class LedgerWindow(QMainWindow):
             primary = row.memo.casefold()
         else:
             primary = row.date
-        return (primary, row.date, row.id)
+        return (primary, row.date, row.sort_order, row.id)
 
     def _apply_filters(self, selected_ids: list[int] | None = None) -> None:
         if selected_ids is None:
@@ -3219,6 +3242,8 @@ class LedgerWindow(QMainWindow):
         self.act_copy_memo.setEnabled(has_selection)
         self.act_copy_amount.setEnabled(has_selection)
         self.act_copy_id.setEnabled(has_selection)
+        self.act_move_up.setEnabled(has_selection)
+        self.act_move_down.setEnabled(has_selection)
         self.act_apply_rules_selected.setEnabled(has_selection)
         self.act_apply_rules_all.setEnabled(bool(self.model.rows))
         self.act_select_all.setEnabled(bool(self.model.rows))
@@ -3248,6 +3273,9 @@ class LedgerWindow(QMainWindow):
         menu.addAction(self.act_copy)
         menu.addAction(self.act_copy_id)
         menu.addAction(self.act_paste)
+        menu.addSeparator()
+        menu.addAction(self.act_move_up)
+        menu.addAction(self.act_move_down)
         menu.addSeparator()
         menu.addAction(self.act_select_all)
         menu.exec(self.table.viewport().mapToGlobal(pos))
@@ -4085,6 +4113,86 @@ class LedgerWindow(QMainWindow):
             self._show_hint(
                 f"{len(ids)} transaction IDs copied to clipboard"
             )
+
+    def _move_selected_transaction(self, direction: int) -> None:
+        """Move selected same-day ledger row(s) up (-1) or down (+1)."""
+        selected = self._selected_rows()
+        if not selected:
+            return
+        if self._sort_column != DATE:
+            self._show_hint("Sort by Date to move transactions within a day")
+            return
+        if len({row.date for row in selected}) != 1:
+            self._show_hint("Select transactions from the same day to move them")
+            return
+        day = selected[0].date
+        day_rows = sorted(
+            (
+                row
+                for row in self.all_rows
+                if not row.is_split_child and row.date == day
+            ),
+            key=lambda row: (row.sort_order, row.id),
+        )
+        if len(day_rows) < 2:
+            self._show_hint("No other transaction on this day")
+            return
+        canonical_ids = [row.id for row in day_rows]
+        display_ids = list(canonical_ids)
+        descending = self._sort_order == Qt.SortOrder.DescendingOrder
+        if descending:
+            display_ids.reverse()
+        selected_ids = [row.id for row in selected if row.id in canonical_ids]
+        selected_set = set(selected_ids)
+        positions = [
+            index
+            for index, transaction_id in enumerate(display_ids)
+            if transaction_id in selected_set
+        ]
+        if not positions:
+            return
+        start = positions[0]
+        end = positions[-1] + 1
+        if positions != list(range(start, end)):
+            self._show_hint(
+                "Select consecutive transactions to move them together"
+            )
+            return
+        block = display_ids[start:end]
+        if direction < 0:
+            if start == 0:
+                self._show_hint("Already first for this day")
+                return
+            new_display = (
+                display_ids[: start - 1]
+                + block
+                + [display_ids[start - 1]]
+                + display_ids[end:]
+            )
+            verb = "up"
+        else:
+            if end >= len(display_ids):
+                self._show_hint("Already last for this day")
+                return
+            new_display = (
+                display_ids[:start]
+                + [display_ids[end]]
+                + block
+                + display_ids[end + 1 :]
+            )
+            verb = "down"
+        canonical = list(reversed(new_display)) if descending else new_display
+        self.store.reorder_transactions(canonical)
+        self._log_activity(
+            f"Moved {len(block)} transaction(s) {verb}"
+        )
+        self.reload()
+        current = self.table.currentIndex()
+        if current.isValid():
+            self.table.scrollTo(current)
+        self._show_hint(
+            f"Moved {len(block)} transaction(s) {verb} within {day}"
+        )
 
     def paste_transactions(self) -> None:
         if not _COPIED_TRANSACTIONS:

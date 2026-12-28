@@ -254,6 +254,7 @@ class TransactionRow:
     is_split_child: bool = False
     split_parent_id: int | None = None
     split_id: int | None = None
+    sort_order: int = 0
 
     @property
     def split_count(self) -> int:

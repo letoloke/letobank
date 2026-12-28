@@ -629,6 +629,156 @@ class LedgerColumnShortcutTests(unittest.TestCase):
         self.assertFalse(other.table.isColumnHidden(PAYEE))
 
 
+class LedgerSameDayMoveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = DataStore(
+            Path(self.tmp.name) / "same-day-order.db", seed=False
+        )
+        self.addCleanup(self.store.close)
+        self.account = self.store.add_account("Checking", "Bank", 0)
+        self.day_ids = [
+            self.store.add_transaction(
+                TransactionDraft(
+                    date="2026-12-01",
+                    account_id=self.account,
+                    payee=f"Day item {index}",
+                    category_id=None,
+                    amount=-10 - index,
+                )
+            )
+            for index in range(3)
+        ]
+        self.next_day_id = self.store.add_transaction(
+            TransactionDraft(
+                date="2026-12-02",
+                account_id=self.account,
+                payee="Next day",
+                category_id=None,
+                amount=-50,
+            )
+        )
+        self.window = LedgerWindow(self.store, self.account)
+        self.addCleanup(self.window.close)
+        self.window.show()
+        self.window.table.setFocus()
+        QTest.qWait(30)
+
+    def visible_parent_ids(self, window: LedgerWindow | None = None) -> list[int]:
+        window = window or self.window
+        return [
+            row.id
+            for row in window.model.rows
+            if not row.is_split_child
+        ]
+
+    def visible_day_order(
+        self, window: LedgerWindow | None = None
+    ) -> list[int]:
+        return [
+            transaction_id
+            for transaction_id in self.visible_parent_ids(window)
+            if transaction_id != self.next_day_id
+        ]
+
+    def test_shift_arrows_move_same_day_and_persist(self) -> None:
+        top, middle, bottom = reversed(self.day_ids)
+        self.assertEqual(
+            self.visible_day_order(), [top, middle, bottom]
+        )
+        self.assertEqual(
+            self.window.act_move_up.shortcut().toString(), "Shift+Up"
+        )
+        self.assertEqual(
+            self.window.act_move_down.shortcut().toString(), "Shift+Down"
+        )
+        self.assertIn(self.window.act_move_up, self.window.table.actions())
+        self.assertIn(
+            self.window.act_move_down, self.window.table.actions()
+        )
+
+        self.window._select_ids([middle])
+        QTest.keyClick(
+            self.window.table, Qt.Key.Key_Up, Qt.KeyboardModifier.ShiftModifier
+        )
+        self.app.processEvents()
+        self.assertEqual(
+            self.visible_day_order(), [middle, top, bottom]
+        )
+        self.assertEqual(self.window._selected_ids(), [middle])
+
+        self.window._select_ids([middle])
+        QTest.keyClick(
+            self.window.table, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier
+        )
+        self.app.processEvents()
+        self.assertEqual(
+            self.visible_day_order(), [top, middle, bottom]
+        )
+
+        self.window._select_ids([bottom])
+        QTest.keyClick(
+            self.window.table, Qt.Key.Key_Up, Qt.KeyboardModifier.ShiftModifier
+        )
+        self.app.processEvents()
+        self.assertEqual(
+            self.visible_day_order(), [top, bottom, middle]
+        )
+        orders = {
+            row.id: row.sort_order
+            for row in self.store.ledger_rows(self.account)
+        }
+        self.assertEqual(
+            sorted(orders[transaction_id] for transaction_id in self.day_ids),
+            [0, 1, 2],
+        )
+
+        reopened = LedgerWindow(self.store, self.account)
+        self.addCleanup(reopened.close)
+        self.assertEqual(
+            self.visible_day_order(reopened),
+            [top, bottom, middle],
+        )
+
+    def test_same_day_move_stops_at_day_boundaries(self) -> None:
+        top, middle, bottom = reversed(self.day_ids)
+        before = self.visible_parent_ids()
+        self.assertEqual(
+            before, [self.next_day_id, top, middle, bottom]
+        )
+
+        # The top row of the older day cannot move above the newer day.
+        self.window._select_ids([top])
+        QTest.keyClick(
+            self.window.table, Qt.Key.Key_Up, Qt.KeyboardModifier.ShiftModifier
+        )
+        self.app.processEvents()
+        self.assertEqual(self.visible_parent_ids(), before)
+        self.assertIn("Already first for this day", self.window.keyboard_hint.text())
+
+        # The bottom row of the day cannot move into another day either.
+        self.window._select_ids([bottom])
+        QTest.keyClick(
+            self.window.table, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier
+        )
+        self.app.processEvents()
+        self.assertEqual(self.visible_parent_ids(), before)
+        self.assertIn("Already last for this day", self.window.keyboard_hint.text())
+
+        # A single-row day is never moved into a neighbouring day.
+        self.window._select_ids([self.next_day_id])
+        QTest.keyClick(
+            self.window.table, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier
+        )
+        self.app.processEvents()
+        self.assertEqual(self.visible_parent_ids(), before)
+
+
 class LedgerDayDividerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
