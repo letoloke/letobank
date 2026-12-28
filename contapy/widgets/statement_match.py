@@ -33,6 +33,7 @@ from ..mercadopago import (
     is_csv_export as is_mercadopago_csv,
     transform as transform_mercadopago,
     transform_csv as transform_mercadopago_csv,
+    transform_html as transform_mercadopago_html,
 )
 from ..models import Account, TransactionRow
 from ..money import money
@@ -185,12 +186,15 @@ def load_statement_document(
                     parent,
                     "Match Mercado Pago documents",
                     Path.home(),
-                    "Mercado Pago documents (*.pdf *.csv);;All files (*)",
+                    "Mercado Pago documents (*.pdf *.csv *.html *.htm);;"
+                    "All files (*)",
                     key="import.mercadopago",
                 )
                 for index, document in enumerate(documents):
                     target = folder / f"{index}_{document.stem}_mercadopago.csv"
-                    if is_mercadopago_csv(document):
+                    if document.suffix.lower() in (".html", ".htm"):
+                        transform_mercadopago_html(document, target)
+                    elif is_mercadopago_csv(document):
                         transform_mercadopago_csv(document, target)
                     else:
                         transform_mercadopago(document, target)
@@ -205,9 +209,14 @@ def load_statement_document(
                     "This document does not contain readable Date, Amount and "
                     "Memo columns."
                 )
+            html_documents = any(
+                document.suffix.lower() in (".html", ".htm")
+                for document in documents
+            )
             invert = (
                 _matches_credit_card_source(source_key)
                 and account.kind == "Credit card"
+                and not html_documents
             )
             rows = statement_rows_from_plan(plan, invert_credit_card=invert)
             if not rows:

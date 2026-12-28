@@ -62,6 +62,7 @@ from .mercadopago import (
     is_csv_export as is_mercadopago_csv_export,
     transform as transform_mercadopago,
     transform_csv as transform_mercadopago_csv,
+    transform_html as transform_mercadopago_html,
 )
 from .nubank import transform as transform_nubank
 from .models import ScheduledItem
@@ -1761,8 +1762,9 @@ class MainWindow(QMainWindow):
             self,
             "Import from Mercado Pago — select one or more files",
             Path.home(),
-            "Mercado Pago files (*.pdf *.csv);;"
-            "PDF statements (*.pdf);;CSV exports (*.csv);;All files (*)",
+            "Mercado Pago files (*.pdf *.csv *.html *.htm);;"
+            "PDF statements (*.pdf);;CSV exports (*.csv);;"
+            "Actividad HTML (*.html *.htm);;All files (*)",
             key="import.mercadopago",
         )
         if not documents:
@@ -1773,12 +1775,14 @@ class MainWindow(QMainWindow):
             skipped_files: list[str] = []
             pdf_count = 0
             csv_count = 0
+            html_count = 0
             standard_count = 0
             skipped = 0
             years: set[int] = set()
             csv_written = 0
             csv_total = Decimal("0")
             csv_settled = Decimal("0")
+            html_written = 0
 
             for index, source in enumerate(documents):
                 target = root / f"{index}_{source.stem}_mercadopago.csv"
@@ -1798,6 +1802,15 @@ class MainWindow(QMainWindow):
                         skipped += dropped
                         csv_total += total
                         csv_settled += settled
+                        converted.append(target)
+                    elif source.suffix.lower() in (".html", ".htm"):
+                        written, dropped, year = transform_mercadopago_html(
+                            source, target
+                        )
+                        html_count += 1
+                        html_written += written
+                        skipped += dropped
+                        years.add(year)
                         converted.append(target)
                     else:
                         _written, dropped, year = transform_mercadopago(
@@ -1847,6 +1860,12 @@ class MainWindow(QMainWindow):
             if len(documents) == 1:
                 if pdf_count:
                     parts = [f"{next(iter(years))} statement"]
+                elif html_count:
+                    parts = [
+                        f"Mercado Pago HTML · {html_written} row(s)"
+                    ]
+                    if years:
+                        parts.append(f"year {next(iter(years))}")
                 elif standard_count:
                     parts = ["Mercado Pago CSV"]
                 else:
@@ -1859,6 +1878,9 @@ class MainWindow(QMainWindow):
                 if pdf_count:
                     noun = "statements" if pdf_count > 1 else "statement"
                     parts.append(f"{pdf_count} PDF {noun}")
+                if html_count:
+                    noun = "documents" if html_count > 1 else "document"
+                    parts.append(f"{html_count} HTML {noun}")
                 if csv_count:
                     noun = "documents" if csv_count > 1 else "document"
                     parts.append(f"{csv_count} CSV {noun}")
@@ -1871,9 +1893,9 @@ class MainWindow(QMainWindow):
                         f"net {csv_total:.2f} · settlement {csv_settled:.2f}"
                     )
             if skipped:
-                if pdf_count and not csv_count:
+                if pdf_count and not csv_count and not html_count:
                     parts.append(f"{skipped} unreadable row(s) ignored")
-                elif csv_count and not pdf_count:
+                elif csv_count and not pdf_count and not html_count:
                     parts.append(f"{skipped} invalid row(s) ignored")
                 else:
                     parts.append(f"{skipped} row(s) ignored")
@@ -1887,7 +1909,10 @@ class MainWindow(QMainWindow):
                 source_name=self._documents_label(documents, "Mercado Pago"),
                 source="Mercado Pago",
                 documents=documents,
-                credit_card_statement=True,
+                # HTML Actividad amounts already carry the spending/income
+                # signs LetoBank stores; PDF/CSV statements use statement
+                # signs that credit-card accounts need inverted.
+                credit_card_statement=(html_count == 0),
             )
 
     def _import_csv_path(
