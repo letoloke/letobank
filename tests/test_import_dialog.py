@@ -464,7 +464,8 @@ class ImportDialogTests(unittest.TestCase):
             "rounding-target.csv",
             [
                 f"2031-11-30,-5260.00,{memo},Mar Pena Torres",
-                f"2031-11-30,-5260.05,{memo},Mar Pena Torres",
+                f"2031-11-30,-5260.89,{memo},Mar Pena Torres",
+                f"2031-11-30,-5260.90,{memo},Mar Pena Torres",
                 f"2031-12-01,-5260.00,{memo},Mar Pena Torres",
             ],
         )
@@ -475,12 +476,16 @@ class ImportDialogTests(unittest.TestCase):
         self.assertEqual(
             dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
         )
-        self.assertNotEqual(dialog.preview.item(1, 6).text(), "Duplicate")
+        self.assertEqual(dialog.preview.item(1, 6).text(), "Duplicate")
         self.assertEqual(
-            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Checked
+            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Unchecked
         )
         self.assertNotEqual(dialog.preview.item(2, 6).text(), "Duplicate")
-        self.assertEqual(dialog.skip_row_indexes(), {0})
+        self.assertEqual(
+            dialog.preview.item(2, 0).checkState(), Qt.CheckState.Checked
+        )
+        self.assertNotEqual(dialog.preview.item(3, 6).text(), "Duplicate")
+        self.assertEqual(dialog.skip_row_indexes(), {0, 1})
 
     def test_same_memo_date_and_cents_duplicates_within_one_import(self) -> None:
         target = self.write_csv(

@@ -598,7 +598,7 @@ LAST_IMPORT_KEY = "last_import"
 ImportAmountKey = tuple[int, str, str, float]
 ImportFingerprint = tuple[int, str, str, str, float]
 SMALL_AMOUNT_DUPLICATE_LIMIT = 0.05
-IMPORT_AMOUNT_TOLERANCE = 0.05
+IMPORT_AMOUNT_TOLERANCE = 0.9
 
 
 def daily_backup_dir(db_path: str | Path) -> Path:
