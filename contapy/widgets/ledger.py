@@ -1805,7 +1805,7 @@ class LedgerWindow(QMainWindow):
             lambda _checked=False: self.copy_transaction_ids()
         )
         self.act_move_up = QAction("Move Transaction Up", self)
-        self.act_move_up.setShortcut(QKeySequence("Shift+Up"))
+        self.act_move_up.setShortcut(QKeySequence("Ctrl+Up"))
         self.act_move_up.setShortcutContext(
             Qt.ShortcutContext.WidgetWithChildrenShortcut
         )
@@ -1814,7 +1814,7 @@ class LedgerWindow(QMainWindow):
             lambda _checked=False: self._move_selected_transaction(-1)
         )
         self.act_move_down = QAction("Move Transaction Down", self)
-        self.act_move_down.setShortcut(QKeySequence("Shift+Down"))
+        self.act_move_down.setShortcut(QKeySequence("Ctrl+Down"))
         self.act_move_down.setShortcutContext(
             Qt.ShortcutContext.WidgetWithChildrenShortcut
         )

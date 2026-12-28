@@ -692,10 +692,10 @@ class LedgerSameDayMoveTests(unittest.TestCase):
             self.visible_day_order(), [top, middle, bottom]
         )
         self.assertEqual(
-            self.window.act_move_up.shortcut().toString(), "Shift+Up"
+            self.window.act_move_up.shortcut().toString(), "Ctrl+Up"
         )
         self.assertEqual(
-            self.window.act_move_down.shortcut().toString(), "Shift+Down"
+            self.window.act_move_down.shortcut().toString(), "Ctrl+Down"
         )
         self.assertIn(self.window.act_move_up, self.window.table.actions())
         self.assertIn(
@@ -704,7 +704,7 @@ class LedgerSameDayMoveTests(unittest.TestCase):
 
         self.window._select_ids([middle])
         QTest.keyClick(
-            self.window.table, Qt.Key.Key_Up, Qt.KeyboardModifier.ShiftModifier
+            self.window.table, Qt.Key.Key_Up, Qt.KeyboardModifier.ControlModifier
         )
         self.app.processEvents()
         self.assertEqual(
@@ -714,7 +714,7 @@ class LedgerSameDayMoveTests(unittest.TestCase):
 
         self.window._select_ids([middle])
         QTest.keyClick(
-            self.window.table, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier
+            self.window.table, Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier
         )
         self.app.processEvents()
         self.assertEqual(
@@ -723,7 +723,7 @@ class LedgerSameDayMoveTests(unittest.TestCase):
 
         self.window._select_ids([bottom])
         QTest.keyClick(
-            self.window.table, Qt.Key.Key_Up, Qt.KeyboardModifier.ShiftModifier
+            self.window.table, Qt.Key.Key_Up, Qt.KeyboardModifier.ControlModifier
         )
         self.app.processEvents()
         self.assertEqual(
@@ -755,7 +755,7 @@ class LedgerSameDayMoveTests(unittest.TestCase):
         # The top row of the older day cannot move above the newer day.
         self.window._select_ids([top])
         QTest.keyClick(
-            self.window.table, Qt.Key.Key_Up, Qt.KeyboardModifier.ShiftModifier
+            self.window.table, Qt.Key.Key_Up, Qt.KeyboardModifier.ControlModifier
         )
         self.app.processEvents()
         self.assertEqual(self.visible_parent_ids(), before)
@@ -764,7 +764,7 @@ class LedgerSameDayMoveTests(unittest.TestCase):
         # The bottom row of the day cannot move into another day either.
         self.window._select_ids([bottom])
         QTest.keyClick(
-            self.window.table, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier
+            self.window.table, Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier
         )
         self.app.processEvents()
         self.assertEqual(self.visible_parent_ids(), before)
@@ -773,7 +773,7 @@ class LedgerSameDayMoveTests(unittest.TestCase):
         # A single-row day is never moved into a neighbouring day.
         self.window._select_ids([self.next_day_id])
         QTest.keyClick(
-            self.window.table, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier
+            self.window.table, Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier
         )
         self.app.processEvents()
         self.assertEqual(self.visible_parent_ids(), before)
