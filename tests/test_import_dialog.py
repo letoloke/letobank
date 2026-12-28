@@ -70,6 +70,74 @@ class ImportDialogTests(unittest.TestCase):
         self.assertGreaterEqual(dialog.account_combo.minimumHeight(), 38)
         dialog.deleteLater()
 
+    def test_unmapped_mapping_fields_are_hidden(self) -> None:
+        target = self.write_csv("mapping.csv", ["2031-01-01,10,Coffee,Shop"])
+        dialog = self.dialog(target)
+        self.addCleanup(dialog.deleteLater)
+
+        for field in ("date", "amount", "payee", "memo"):
+            self.assertFalse(dialog.mapping_cells[field].isHidden(), field)
+            self.assertFalse(dialog.field_combos[field].isHidden(), field)
+        for field in (
+            "payment",
+            "number",
+            "category",
+            "tags",
+            "source",
+            "account",
+            "status",
+            "cleared",
+            "reconciled",
+            "remind",
+            "flagged",
+            "voided",
+        ):
+            self.assertTrue(dialog.mapping_cells[field].isHidden(), field)
+            self.assertTrue(dialog.field_combos[field].isHidden(), field)
+        self.assertFalse(dialog.unmapped_toggle.isHidden())
+        self.assertEqual(dialog.unmapped_toggle.text(), "Show unmapped fields")
+
+    def test_toggle_reveals_and_rehides_unmapped_fields(self) -> None:
+        target = self.write_csv("toggle.csv", ["2031-01-01,10,Coffee,Shop"])
+        dialog = self.dialog(target)
+        self.addCleanup(dialog.deleteLater)
+
+        dialog.unmapped_toggle.click()
+        self.assertTrue(dialog._show_unmapped)
+        self.assertFalse(dialog.mapping_cells["category"].isHidden())
+        self.assertFalse(dialog.field_combos["category"].isHidden())
+        self.assertEqual(dialog.unmapped_toggle.text(), "Hide unmapped fields")
+
+        combo = dialog.field_combos["category"]
+        combo.setCurrentIndex(combo.findData("Memo"))
+        self.assertEqual(dialog.current_mapping()["category"], "Memo")
+        self.assertFalse(dialog.mapping_cells["category"].isHidden())
+
+        dialog.unmapped_toggle.click()
+        self.assertFalse(dialog._show_unmapped)
+        self.assertFalse(dialog.mapping_cells["category"].isHidden())
+        self.assertTrue(dialog.mapping_cells["tags"].isHidden())
+
+        combo.setCurrentIndex(combo.findData(""))
+        self.assertTrue(dialog.mapping_cells["category"].isHidden())
+        self.assertTrue(dialog.field_combos["category"].isHidden())
+
+    def test_unmapped_required_fields_stay_visible(self) -> None:
+        path = self.folder / "unknown-headers.csv"
+        path.write_text("Foo,Bar\n2031-01-01,10\n", encoding="utf-8")
+        dialog = self.dialog(path)
+        self.addCleanup(dialog.deleteLater)
+
+        self.assertFalse(dialog.mapping_cells["date"].isHidden())
+        self.assertFalse(dialog.mapping_cells["amount"].isHidden())
+        self.assertTrue(dialog.mapping_cells["payee"].isHidden())
+        self.assertTrue(dialog.mapping_cells["memo"].isHidden())
+        self.assertFalse(dialog.unmapped_toggle.isHidden())
+
+        combo = dialog.field_combos["date"]
+        combo.setCurrentIndex(combo.findData("Foo"))
+        self.assertEqual(dialog.current_mapping()["date"], "Foo")
+
     def test_multiple_documents_use_the_supplied_heading(self) -> None:
         from contapy.csv_io import combine_csv_documents
 

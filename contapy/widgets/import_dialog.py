@@ -119,6 +119,8 @@ class CsvImportDialog(QDialog):
         self._sort_column = -1
         self._sort_order = Qt.SortOrder.AscendingOrder
         self.field_combos: dict[str, QComboBox] = {}
+        self.mapping_cells: dict[str, QWidget] = {}
+        self._show_unmapped = False
 
         self.setWindowTitle("Import transactions")
         self.setModal(True)
@@ -210,6 +212,16 @@ class CsvImportDialog(QDialog):
         title.setFont(font(12, 600))
         mapping_title.addWidget(title)
         mapping_title.addStretch(1)
+        self.unmapped_toggle = QPushButton("Show unmapped fields")
+        self.unmapped_toggle.setCheckable(True)
+        self.unmapped_toggle.setFont(font(11, 400))
+        self.unmapped_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.unmapped_toggle.setToolTip(
+            "Reveal optional fields that have no source column mapped yet."
+        )
+        self.unmapped_toggle.toggled.connect(self._toggle_unmapped_fields)
+        mapping_title.addWidget(self.unmapped_toggle)
+        mapping_title.addSpacing(10)
         required_hint = QLabel("* required")
         required_hint.setFont(font(11, 400))
         required_hint.setStyleSheet(f"color:{C.MUTED_DARK};")
@@ -251,8 +263,10 @@ class CsvImportDialog(QDialog):
             cell_layout.addWidget(label_widget)
             cell_layout.addWidget(combo, 1)
             self.field_combos[field] = combo
+            self.mapping_cells[field] = cell
             mapping.addWidget(cell, index // 3, index % 3)
         root.addLayout(mapping)
+        self._apply_mapping_visibility()
 
         options = QHBoxLayout()
         options.setSpacing(8)
@@ -404,9 +418,39 @@ class CsvImportDialog(QDialog):
     def _mapping_changed(self, *_args) -> None:
         self.plan.mapping = self.current_mapping()
         self._mapping_dirty = True
+        self._apply_mapping_visibility()
         self._update_account_help()
         self._update_mapping_status()
         self._refresh_preview()
+
+    def _toggle_unmapped_fields(self, checked: bool) -> None:
+        self._show_unmapped = bool(checked)
+        self._apply_mapping_visibility()
+
+    def _apply_mapping_visibility(self) -> None:
+        required = {
+            field for field, _label, is_required in self.FIELDS if is_required
+        }
+        has_unmapped = False
+        for field, combo in self.field_combos.items():
+            mapped = bool(combo.currentData())
+            if not mapped:
+                has_unmapped = True
+            visible = mapped or field in required or self._show_unmapped
+            combo.setVisible(visible)
+            cell = self.mapping_cells.get(field)
+            if cell is not None:
+                cell.setVisible(visible)
+        if hasattr(self, "unmapped_toggle"):
+            self.unmapped_toggle.blockSignals(True)
+            self.unmapped_toggle.setChecked(self._show_unmapped)
+            self.unmapped_toggle.blockSignals(False)
+            self.unmapped_toggle.setText(
+                "Hide unmapped fields"
+                if self._show_unmapped
+                else "Show unmapped fields"
+            )
+            self.unmapped_toggle.setVisible(has_unmapped)
 
     def _update_mapping_status(self) -> None:
         if self._mapping_dirty:
