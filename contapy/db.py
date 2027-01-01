@@ -87,6 +87,7 @@ TRANSACTION_COLUMNS = (
     "tags",
     "source",
     "transfer_id",
+    "refund_of_id",
 )
 
 SPLIT_COLUMNS = (
@@ -282,7 +283,8 @@ CREATE TABLE IF NOT EXISTS transactions (
     source      TEXT NOT NULL DEFAULT '',
     transfer_id TEXT,
     uuid        TEXT,
-    sort_order  INTEGER NOT NULL DEFAULT 0
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    refund_of_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS transaction_splits (
@@ -318,6 +320,7 @@ SELECT t.id AS source_id,
        t.payment AS payment,
        t.number AS number,
        t.transfer_id AS transfer_id,
+       t.refund_of_id AS refund_of_id,
        1 AS is_split
 FROM transactions t
 JOIN transaction_splits s ON s.transaction_id = t.id
@@ -339,6 +342,7 @@ SELECT t.id,
        t.payment,
        t.number,
        t.transfer_id,
+       t.refund_of_id,
        0
 FROM transactions t
 WHERE NOT EXISTS (
@@ -820,13 +824,21 @@ class DataStore:
                 "ALTER TABLE transactions ADD COLUMN sort_order "
                 "INTEGER NOT NULL DEFAULT 0"
             )
+        if "refund_of_id" not in columns:
+            self.conn.execute(
+                "ALTER TABLE transactions ADD COLUMN refund_of_id INTEGER "
+                "REFERENCES transactions(id) ON DELETE SET NULL"
+            )
         view_columns = {
             row[1]
             for row in self.conn.execute(
                 "PRAGMA table_info(transaction_lines)"
             )
         }
-        if view_columns and "source" not in view_columns:
+        if view_columns and (
+            "source" not in view_columns
+            or "refund_of_id" not in view_columns
+        ):
             self.conn.execute("DROP VIEW IF EXISTS transaction_lines")
             self.conn.executescript(SCHEMA)
         # Give every existing row a stable identity so the phone companion can
@@ -841,6 +853,10 @@ class DataStore:
         )
         self.conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_tx_transfer ON transactions(transfer_id)"
+        )
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tx_refund "
+            "ON transactions(refund_of_id)"
         )
         template_columns = {
             row[1] for row in self.conn.execute("PRAGMA table_info(templates)")
@@ -3137,16 +3153,22 @@ class DataStore:
 
         rows = self._rows(
             """
-            SELECT l.category_id AS category_id,
+            SELECT COALESCE(rc.id, l.category_id) AS category_id,
                    l.date AS date,
                    SUM(-l.amount) AS spent
             FROM transaction_lines l
-            JOIN categories c ON c.id = l.category_id
+            JOIN transactions t ON t.id = l.source_id
+            LEFT JOIN transactions orig ON orig.id = t.refund_of_id
+            LEFT JOIN categories rc ON rc.id = orig.category_id
+            JOIN categories c ON c.id = COALESCE(rc.id, l.category_id)
             WHERE l.voided = 0
-              AND l.amount < 0
               AND c.kind = 'expense'
+              AND (
+                    l.amount < 0
+                    OR (t.refund_of_id IS NOT NULL AND l.amount > 0)
+              )
               AND l.date BETWEEN ? AND ?
-            GROUP BY l.category_id, l.date
+            GROUP BY COALESCE(rc.id, l.category_id), l.date
             """,
             (periods[0][2].isoformat(), periods[-1][3].isoformat()),
         )
@@ -3806,20 +3828,43 @@ class DataStore:
             params.append(account_id)
         rows = self._rows(
             f"""
-            SELECT l.date, l.amount, l.payee, l.memo, l.tags,
+            SELECT l.date, l.amount,
+                   CASE WHEN t.refund_of_id IS NOT NULL AND orig.id IS NOT NULL
+                        THEN orig.payee ELSE l.payee END AS payee,
+                   l.memo, l.tags,
                    a.id AS account_id, a.name AS account_name,
-                   c.id AS category_id, c.name AS category_name,
-                   c.kind AS category_kind, c.color AS category_color,
-                   c.sort_order AS category_sort,
-                   p.name AS parent_name,
-                   COALESCE(p.id, c.id) AS top_id,
-                   COALESCE(p.name, c.name) AS top_name,
-                   COALESCE(p.color, c.color) AS top_color,
-                   COALESCE(p.sort_order, c.sort_order) AS top_sort
+                   CASE WHEN t.refund_of_id IS NOT NULL AND rc.id IS NOT NULL
+                        THEN rc.id ELSE c.id END AS category_id,
+                   CASE WHEN t.refund_of_id IS NOT NULL AND rc.id IS NOT NULL
+                        THEN rc.name ELSE c.name END AS category_name,
+                   CASE WHEN t.refund_of_id IS NOT NULL AND rc.id IS NOT NULL
+                        THEN rc.kind ELSE c.kind END AS category_kind,
+                   CASE WHEN t.refund_of_id IS NOT NULL AND rc.id IS NOT NULL
+                        THEN rc.color ELSE c.color END AS category_color,
+                   CASE WHEN t.refund_of_id IS NOT NULL AND rc.id IS NOT NULL
+                        THEN rc.sort_order ELSE c.sort_order END AS category_sort,
+                   CASE WHEN t.refund_of_id IS NOT NULL AND rc.id IS NOT NULL
+                        THEN rp.name ELSE p.name END AS parent_name,
+                   CASE WHEN t.refund_of_id IS NOT NULL AND rc.id IS NOT NULL
+                        THEN COALESCE(rp.id, rc.id) ELSE COALESCE(p.id, c.id) END AS top_id,
+                   CASE WHEN t.refund_of_id IS NOT NULL AND rc.id IS NOT NULL
+                        THEN COALESCE(rp.name, rc.name)
+                        ELSE COALESCE(p.name, c.name) END AS top_name,
+                   CASE WHEN t.refund_of_id IS NOT NULL AND rc.id IS NOT NULL
+                        THEN COALESCE(rp.color, rc.color)
+                        ELSE COALESCE(p.color, c.color) END AS top_color,
+                   CASE WHEN t.refund_of_id IS NOT NULL AND rc.id IS NOT NULL
+                        THEN COALESCE(rp.sort_order, rc.sort_order)
+                        ELSE COALESCE(p.sort_order, c.sort_order) END AS top_sort,
+                   t.refund_of_id AS refund_of_id
             FROM transaction_lines l
+            JOIN transactions t ON t.id = l.source_id
             JOIN accounts a ON a.id = l.account_id
             LEFT JOIN categories c ON c.id = l.category_id
             LEFT JOIN categories p ON p.id = c.parent_id
+            LEFT JOIN transactions orig ON orig.id = t.refund_of_id
+            LEFT JOIN categories rc ON rc.id = orig.category_id
+            LEFT JOIN categories rp ON rp.id = rc.parent_id
             WHERE {' AND '.join(clauses)}
             """,
             tuple(params),
@@ -3909,7 +3954,18 @@ class DataStore:
                 )
                 groups[key] = group
             amount = float(row["amount"])
-            if amount < 0:
+            linked_refund = (
+                row["refund_of_id"] is not None
+                if "refund_of_id" in row.keys()
+                else False
+            )
+            if linked_refund and amount > 0:
+                if kind != "expense":
+                    continue
+                # Expenses are stored as negative sums, so a positive refund
+                # moves the aggregate toward zero.
+                group.expense += amount
+            elif amount < 0:
                 group.expense += amount
             else:
                 group.income += amount
@@ -3936,12 +3992,20 @@ class DataStore:
             if not self._report_includes(row, kind):
                 continue
             amount = float(row["amount"])
+            linked_refund = (
+                row["refund_of_id"] is not None
+                if "refund_of_id" in row.keys()
+                else False
+            )
             if kind == "expense":
-                if amount >= 0:
+                if linked_refund and amount > 0:
+                    value = -amount
+                elif amount < 0:
+                    value = -amount
+                else:
                     continue
-                value = -amount
             else:
-                if amount <= 0:
+                if linked_refund or amount <= 0:
                     continue
                 value = amount
             if view_by == "category":
@@ -3962,6 +4026,7 @@ class DataStore:
                     item[0][1].casefold(),
                 ),
             )
+            if value > 0
         ]
 
     def report_months(
@@ -3981,7 +4046,16 @@ class DataStore:
             key = str(row["date"])[:7]
             income, expense = buckets.setdefault(key, [0.0, 0.0])
             amount = float(row["amount"])
-            if amount < 0:
+            linked_refund = (
+                row["refund_of_id"] is not None
+                if "refund_of_id" in row.keys()
+                else False
+            )
+            if linked_refund and amount > 0:
+                if kind != "expense":
+                    continue
+                expense -= amount
+            elif amount < 0:
                 expense += -amount
             else:
                 income += amount
@@ -4033,19 +4107,35 @@ class DataStore:
         if account_id is not None:
             account_sql = " AND l.account_id = ?"
             params.append(account_id)
+        linked_clause = (
+            "OR (t.refund_of_id IS NOT NULL AND l.amount > 0 "
+            "AND COALESCE(rc.kind, c.kind) = 'expense')"
+            if expense
+            else ""
+        )
+        income_refund_clause = (
+            "" if expense else "AND t.refund_of_id IS NULL"
+        )
         rows = self._rows(
             f"""
-            SELECT COALESCE(p.id, c.id) AS top_id,
-                   COALESCE(p.name, c.name) AS name,
-                   COALESCE(p.color, c.color) AS color,
+            SELECT COALESCE(rp.id, rc.id, p.id, c.id) AS top_id,
+                   COALESCE(rp.name, rc.name, p.name, c.name) AS name,
+                   COALESCE(rp.color, rc.color, p.color, c.color) AS color,
                    SUM({sign}l.amount) AS total_amount
             FROM transaction_lines l
-            JOIN categories c ON c.id = l.category_id
+            JOIN transactions t ON t.id = l.source_id
+            LEFT JOIN categories c ON c.id = l.category_id
             LEFT JOIN categories p ON p.id = c.parent_id
+            LEFT JOIN transactions orig ON orig.id = t.refund_of_id
+            LEFT JOIN categories rc ON rc.id = orig.category_id
+            LEFT JOIN categories rp ON rp.id = rc.parent_id
             WHERE l.date BETWEEN ? AND ?
               AND l.voided = 0
-              AND l.amount {comparison} 0
-              AND c.kind = ?
+              AND (
+                    (l.amount {comparison} 0 AND c.kind = ?)
+                    {linked_clause}
+              )
+              {income_refund_clause}
               {account_sql}
             GROUP BY top_id
             HAVING total_amount > 0
@@ -4098,10 +4188,16 @@ class DataStore:
         rows = self._rows(
             f"""
             SELECT substr(l.date, 1, 7) AS ym,
-                   SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END) AS income,
-                   SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END) AS expense
+                   SUM(CASE WHEN l.amount > 0 AND t.refund_of_id IS NULL
+                            THEN l.amount ELSE 0 END) AS income,
+                   SUM(CASE WHEN l.amount < 0 THEN -l.amount
+                            WHEN t.refund_of_id IS NOT NULL AND l.amount > 0
+                            THEN -l.amount
+                            ELSE 0 END) AS expense
             FROM transaction_lines l
-            WHERE l.date >= ? AND l.voided = 0 AND l.category_id IS NOT NULL
+            JOIN transactions t ON t.id = l.source_id
+            WHERE l.date >= ? AND l.voided = 0
+              AND (l.category_id IS NOT NULL OR t.refund_of_id IS NOT NULL)
               {account_sql}
             GROUP BY ym
             """,
@@ -4600,14 +4696,27 @@ class DataStore:
             updates["flagged"] = 1 if flagged else 0
         if not updates:
             return
+        related = (
+            self.refund_related_ids(transaction_ids)
+            if voided is True
+            else set(int(transaction_id) for transaction_id in transaction_ids)
+        )
         columns = list(updates)
         assignments = ", ".join(f"{column}=?" for column in columns)
         params = [updates[column] for column in columns]
         sql = f"UPDATE transactions SET {assignments} WHERE id=?"
         for transaction_id in transaction_ids:
             self.conn.execute(sql, (*params, transaction_id))
+        if voided is True and related:
+            ordered = sorted(related)
+            placeholders = ",".join("?" for _ in ordered)
+            self.conn.execute(
+                f"UPDATE transactions SET refund_of_id=NULL "
+                f"WHERE id IN ({placeholders}) OR refund_of_id IN ({placeholders})",
+                (*ordered, *ordered),
+            )
         self.conn.commit()
-        self._mark_modified(*transaction_ids)
+        self._mark_modified(*sorted(related))
         self._notify_transaction_changed()
 
     def delete_transaction(self, transaction_id: int) -> None:
@@ -4628,6 +4737,13 @@ class DataStore:
         else:
             removed = [int(transaction_id)]
             self.conn.execute("DELETE FROM transactions WHERE id=?", (transaction_id,))
+        if removed:
+            placeholders = ",".join("?" for _ in removed)
+            self.conn.execute(
+                f"UPDATE transactions SET refund_of_id=NULL "
+                f"WHERE refund_of_id IN ({placeholders})",
+                tuple(removed),
+            )
         self.conn.commit()
         self.session_modified_ids.difference_update(removed)
         self.session_go_ids.difference_update(removed)
@@ -4672,6 +4788,7 @@ class DataStore:
                 f"DELETE FROM transactions WHERE id IN ({placeholders})", chunk
             )
         if snapshot:
+            self.conn.execute("PRAGMA defer_foreign_keys = ON")
             columns = ", ".join(TRANSACTION_COLUMNS)
             placeholders = ",".join("?" for _ in TRANSACTION_COLUMNS)
             self.conn.executemany(
@@ -4751,7 +4868,24 @@ class DataStore:
                          AND t2.id <> t.id
                        ORDER BY t2.id
                        LIMIT 1
-                   ) AS transfer_counterpart
+                   ) AS transfer_counterpart,
+                   (
+                       SELECT CASE WHEN TRIM(t2.payee) <> ''
+                                   THEN t2.date || ' · ' || t2.payee
+                                   ELSE t2.date END
+                       FROM transactions t2
+                       WHERE t2.id = t.refund_of_id
+                   ) AS refund_parent_label,
+                   (
+                       SELECT COUNT(*)
+                       FROM transactions t3
+                       WHERE t3.refund_of_id = t.id AND t3.voided = 0
+                   ) AS refund_count,
+                   (
+                       SELECT COALESCE(SUM(t3.amount), 0)
+                       FROM transactions t3
+                       WHERE t3.refund_of_id = t.id AND t3.voided = 0
+                   ) AS refunded_total
             FROM transactions t
             JOIN accounts a ON a.id = t.account_id
             LEFT JOIN categories c ON c.id = t.category_id
@@ -4810,6 +4944,26 @@ class DataStore:
             sort_order=int(r["sort_order"] or 0)
             if "sort_order" in r.keys()
             else 0,
+            refund_of_id=(
+                int(r["refund_of_id"])
+                if "refund_of_id" in r.keys() and r["refund_of_id"] is not None
+                else None
+            ),
+            refund_parent_label=(
+                str(r["refund_parent_label"] or "")
+                if "refund_parent_label" in r.keys()
+                else ""
+            ),
+            refund_count=(
+                int(r["refund_count"] or 0)
+                if "refund_count" in r.keys()
+                else 0
+            ),
+            refunded_total=(
+                float(r["refunded_total"] or 0)
+                if "refunded_total" in r.keys()
+                else 0.0
+            ),
         )
 
     def ledger_rows(self, account_id: int) -> list[TransactionRow]:
@@ -5800,6 +5954,249 @@ class DataStore:
             (header_signature(headers),),
         )
         self.conn.commit()
+
+    # ---------------------------------------------------------- refund links
+    def refund_related_ids(self, transaction_ids: list[int]) -> set[int]:
+        """Selected ids plus their linked purchases/refunds (one link level)."""
+        ids = {
+            int(transaction_id)
+            for transaction_id in transaction_ids
+            if transaction_id is not None
+        }
+        if not ids:
+            return set()
+        placeholders = ",".join("?" for _ in ids)
+        rows = self.conn.execute(
+            f"""
+            SELECT id, refund_of_id FROM transactions
+            WHERE id IN ({placeholders})
+               OR refund_of_id IN ({placeholders})
+            """,
+            (*sorted(ids), *sorted(ids)),
+        ).fetchall()
+        related = set(ids)
+        parent_ids: set[int] = set()
+        for row in rows:
+            row_id = int(row["id"])
+            parent_id = row["refund_of_id"]
+            if row_id in ids and parent_id is not None:
+                parent_ids.add(int(parent_id))
+            if parent_id is not None and int(parent_id) in ids:
+                related.add(row_id)
+        related.update(parent_ids)
+        if related:
+            ordered = sorted(related)
+            placeholders = ",".join("?" for _ in ordered)
+            for row in self.conn.execute(
+                f"SELECT id FROM transactions WHERE refund_of_id IN ({placeholders})",
+                ordered,
+            ):
+                related.add(int(row["id"]))
+        return related
+
+    def link_refund(
+        self, purchase_id: int, refund_ids: list[int]
+    ) -> None:
+        """Link one or more positive refund rows to a negative purchase."""
+        purchase = self.transaction(int(purchase_id))
+        if purchase is None:
+            raise ValueError("The purchase transaction was not found.")
+        if purchase.amount >= 0:
+            raise ValueError(
+                "Refunds can only be linked to an expense (negative amount)."
+            )
+        if purchase.voided:
+            raise ValueError("Voided transactions cannot be linked.")
+        if purchase.refund_of_id is not None:
+            raise ValueError("That transaction is itself a linked refund.")
+        unique_ids = list(
+            dict.fromkeys(int(refund_id) for refund_id in refund_ids)
+        )
+        if not unique_ids:
+            raise ValueError("Choose at least one refund transaction.")
+        refunds: list[TransactionRow] = []
+        for refund_id in unique_ids:
+            if refund_id == purchase.id:
+                raise ValueError("A transaction cannot refund itself.")
+            refund = self.transaction(refund_id)
+            if refund is None:
+                raise ValueError("A selected refund transaction was not found.")
+            if refund.amount <= 0:
+                raise ValueError(
+                    "Refund links require positive refund transactions."
+                )
+            if refund.voided:
+                raise ValueError("Voided transactions cannot be linked.")
+            refunds.append(refund)
+        existing_row = self.conn.execute(
+            f"""
+            SELECT COALESCE(SUM(amount), 0)
+            FROM transactions
+            WHERE refund_of_id = ? AND voided = 0
+              AND id NOT IN ({','.join('?' for _ in unique_ids)})
+            """,
+            (purchase.id, *unique_ids),
+        ).fetchone()
+        existing = float(existing_row[0] or 0)
+        new_total = sum(refund.amount for refund in refunds)
+        if existing + new_total > abs(purchase.amount) + 0.01:
+            raise ValueError(
+                "Linked refunds cannot exceed the original expense "
+                f"({abs(purchase.amount):.2f})."
+            )
+        for refund_id in unique_ids:
+            self.conn.execute(
+                "UPDATE transactions SET refund_of_id=? WHERE id=?",
+                (purchase.id, refund_id),
+            )
+        self.conn.commit()
+        self._mark_modified(purchase.id, *unique_ids)
+        self._notify_transaction_changed()
+
+    def unlink_refunds(self, transaction_ids: list[int]) -> int:
+        """Remove refund links touching the selected purchase/refund rows."""
+        ids = {int(transaction_id) for transaction_id in transaction_ids}
+        if not ids:
+            return 0
+        placeholders = ",".join("?" for _ in ids)
+        rows = self.conn.execute(
+            f"SELECT id, refund_of_id FROM transactions WHERE id IN ({placeholders})",
+            tuple(sorted(ids)),
+        ).fetchall()
+        unlink_ids: set[int] = set()
+        for row in rows:
+            if row["refund_of_id"] is not None:
+                unlink_ids.add(int(row["id"]))
+        child_rows = self.conn.execute(
+            f"SELECT id FROM transactions WHERE refund_of_id IN ({placeholders})",
+            tuple(sorted(ids)),
+        ).fetchall()
+        unlink_ids.update(int(row["id"]) for row in child_rows)
+        if not unlink_ids:
+            return 0
+        child_placeholders = ",".join("?" for _ in unlink_ids)
+        self.conn.execute(
+            f"UPDATE transactions SET refund_of_id=NULL "
+            f"WHERE id IN ({child_placeholders})",
+            tuple(sorted(unlink_ids)),
+        )
+        self.conn.commit()
+        self._mark_modified(*sorted(unlink_ids))
+        self._notify_transaction_changed()
+        return len(unlink_ids)
+
+    def refund_child_ids(self, purchase_id: int) -> list[int]:
+        return [
+            int(row["id"])
+            for row in self.conn.execute(
+                "SELECT id FROM transactions "
+                "WHERE refund_of_id=? AND voided=0 ORDER BY date, id",
+                (int(purchase_id),),
+            )
+        ]
+
+    def refund_candidates(
+        self,
+        refund_ids: int | list[int],
+        window_days: int = 365,
+    ) -> list[TransactionRow]:
+        """Suggest purchases for one or more positive refund rows."""
+        if isinstance(refund_ids, int):
+            ids = [refund_ids]
+        else:
+            ids = list(dict.fromkeys(int(value) for value in refund_ids))
+        refunds = [
+            row
+            for refund_id in ids
+            if (row := self.transaction(refund_id)) is not None
+        ]
+        if not refunds or any(row.amount <= 0 for row in refunds):
+            return []
+        refund_total = sum(row.amount for row in refunds)
+        refund_memo = " ".join(row.memo for row in refunds if row.memo.strip())
+        refund_payee = " ".join(
+            row.payee for row in refunds if row.payee.strip()
+        )
+        refund_date = refunds[0].date
+        try:
+            anchor_day = date.fromisoformat(refund_date)
+        except ValueError:
+            anchor_day = date.today()
+        existing_rows = self.conn.execute(
+            "SELECT refund_of_id, COALESCE(SUM(amount), 0) "
+            "FROM transactions WHERE refund_of_id IS NOT NULL AND voided = 0 "
+            "GROUP BY refund_of_id"
+        ).fetchall()
+        existing_refunds = {
+            int(row["refund_of_id"]): float(row[1] or 0)
+            for row in existing_rows
+        }
+        purchase_rows = self._transaction_query(
+            "WHERE t.amount < 0 AND t.voided = 0 "
+            "AND t.transfer_id IS NULL AND t.refund_of_id IS NULL"
+        )
+        purchases = [self._to_transaction_row(row) for row in purchase_rows]
+        scored: list[tuple[int, int, int, TransactionRow]] = []
+        refund_folded = fold_search(refund_memo)
+        payee_folded = fold_search(refund_payee)
+        for purchase in purchases:
+            if purchase.id in ids:
+                continue
+            remaining = abs(purchase.amount) - existing_refunds.get(
+                purchase.id, 0.0
+            )
+            if remaining + 0.01 < refund_total:
+                continue
+            try:
+                purchase_day = date.fromisoformat(purchase.date)
+                day_gap = abs((anchor_day - purchase_day).days)
+            except ValueError:
+                day_gap = window_days + 1
+            score = 0
+            if purchase.account_id == refunds[0].account_id:
+                score += 12
+            if day_gap <= window_days:
+                if day_gap == 0:
+                    score += 14
+                elif day_gap <= 7:
+                    score += 10
+                elif day_gap <= 30:
+                    score += 6
+                elif day_gap <= 90:
+                    score += 3
+            if refund_memo.strip() and purchase.memo.strip():
+                if duplicate_memos_match(refund_memo, purchase.memo):
+                    score += 32
+                else:
+                    tokens = {
+                        token
+                        for token in fold_search(purchase.memo).split()
+                        if len(token) >= 3
+                    }
+                    shared = tokens & {
+                        token
+                        for token in refund_folded.split()
+                        if len(token) >= 3
+                    }
+                    score += min(12, len(shared) * 3)
+            if payee_folded and purchase.payee.strip():
+                candidate_payee = fold_search(purchase.payee)
+                if candidate_payee == payee_folded:
+                    score += 24
+                elif candidate_payee in payee_folded or payee_folded in candidate_payee:
+                    score += 12
+            amount_gap = abs(abs(purchase.amount) - refund_total)
+            if amount_gap <= 0.05:
+                score += 28
+            elif amount_gap <= 0.9:
+                score += 20
+            elif abs(purchase.amount) >= refund_total:
+                score += 6
+            if score <= 0:
+                continue
+            scored.append((-score, day_gap, purchase.id, purchase))
+        scored.sort(key=lambda item: (item[0], item[1], item[2]))
+        return [item[3] for item in scored[:100]]
 
     def import_duplicate_rows(
         self, account_ids: list[int] | None = None

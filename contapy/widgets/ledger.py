@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -875,6 +876,10 @@ class LedgerDelegate(QStyledItemDelegate):
                 badges.append(("GO", C.ACCENT))
             if modified:
                 badges.append(("EDIT", C.ORANGE))
+            if row.refund_of_id is not None:
+                badges.append(("REFUND", C.INFO))
+            elif row.refund_count:
+                badges.append(("REFUNDED", C.GREEN))
             if badges and rect.width() > 90:
                 metrics = QFontMetrics(self._badge_font)
                 for label, color in badges:
@@ -1823,6 +1828,16 @@ class LedgerWindow(QMainWindow):
             lambda _checked=False: self._move_selected_transaction(1)
         )
 
+        self.act_link_refund = self._action(
+            "Link Refund to Purchase…", self.link_refund
+        )
+        self.act_unlink_refund = self._action(
+            "Unlink Refund", self.unlink_refund
+        )
+        self.act_open_refund = self._action(
+            "Open Linked Transaction", self.open_linked_transaction
+        )
+
         edit_menu = bar.addMenu("Edit")
         edit_menu.addAction(self.act_copy)
         edit_menu.addAction(self.act_paste)
@@ -1840,6 +1855,10 @@ class LedgerWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addAction(self.act_move_up)
         edit_menu.addAction(self.act_move_down)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.act_link_refund)
+        edit_menu.addAction(self.act_unlink_refund)
+        edit_menu.addAction(self.act_open_refund)
         edit_menu.addSeparator()
         edit_menu.addAction(self.act_select_all)
 
@@ -3244,6 +3263,27 @@ class LedgerWindow(QMainWindow):
         self.act_copy_id.setEnabled(has_selection)
         self.act_move_up.setEnabled(has_selection)
         self.act_move_down.setEnabled(has_selection)
+        positive = [row for row in selected if row.amount > 0]
+        negative = [row for row in selected if row.amount < 0]
+        can_link = bool(selected) and not any(
+            row.transfer_id for row in selected
+        ) and bool(
+            (len(negative) == 1 and positive)
+            or (not negative and len(positive) == len(selected))
+        )
+        self.act_link_refund.setEnabled(can_link)
+        has_link = any(
+            row.refund_of_id is not None or row.refund_count > 0
+            for row in selected
+        )
+        self.act_unlink_refund.setEnabled(has_link)
+        self.act_open_refund.setEnabled(
+            len(selected) == 1
+            and (
+                selected[0].refund_of_id is not None
+                or selected[0].refund_count > 0
+            )
+        )
         self.act_apply_rules_selected.setEnabled(has_selection)
         self.act_apply_rules_all.setEnabled(bool(self.model.rows))
         self.act_select_all.setEnabled(bool(self.model.rows))
@@ -3276,6 +3316,10 @@ class LedgerWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(self.act_move_up)
         menu.addAction(self.act_move_down)
+        menu.addSeparator()
+        menu.addAction(self.act_link_refund)
+        menu.addAction(self.act_unlink_refund)
+        menu.addAction(self.act_open_refund)
         menu.addSeparator()
         menu.addAction(self.act_select_all)
         menu.exec(self.table.viewport().mapToGlobal(pos))
@@ -3613,6 +3657,9 @@ class LedgerWindow(QMainWindow):
                 )
             else:
                 affected_ids.add(row.id)
+        affected_ids.update(
+            self.store.refund_related_ids(sorted(affected_ids))
+        )
         before = self.store.snapshot_transactions(sorted(affected_ids))
         splits_before = self.store.snapshot_splits(sorted(affected_ids))
         for row in selected:
@@ -3698,10 +3745,13 @@ class LedgerWindow(QMainWindow):
         if not selected:
             return
         ids = [row.id for row in selected]
-        before = self.store.snapshot_transactions(ids)
         target = not all(row.voided for row in selected)
+        affected = (
+            self.store.refund_related_ids(ids) if target else set(ids)
+        )
+        before = self.store.snapshot_transactions(sorted(affected))
         self.store.update_transaction_flags(ids, voided=target)
-        self._push_undo("void change", before, ids)
+        self._push_undo("void change", before, sorted(affected))
         self._log_activity(
             f"{'Voided' if target else 'Unvoided'} {len(ids)} transaction(s)"
         )
@@ -3717,7 +3767,11 @@ class LedgerWindow(QMainWindow):
         ]
         if not live_ids and not selected_ids:
             return
-        affected_ids = sorted(set(live_ids) | set(selected_ids))
+        affected_ids = sorted(
+            self.store.refund_related_ids(
+                sorted(set(live_ids) | set(selected_ids))
+            )
+        )
         before = self.store.snapshot_transactions(affected_ids)
         self._suspend_highlight = True
         try:
@@ -4193,6 +4247,123 @@ class LedgerWindow(QMainWindow):
         self._show_hint(
             f"Moved {len(block)} transaction(s) {verb} within {day}"
         )
+
+    def _choose_refund_purchase(
+        self, refunds: list[TransactionRow]
+    ) -> TransactionRow | None:
+        candidates = self.store.refund_candidates(
+            [row.id for row in refunds]
+        )
+        if not candidates:
+            self._show_hint("No matching purchase found for this refund")
+            return None
+        labels = [
+            f"{row.date} · {row.account_name} · "
+            f"{row.payee or '(no payee)'} · {money(row.amount)} · "
+            f"{row.memo}".strip()
+            for row in candidates
+        ]
+        choice, accepted = QInputDialog.getItem(
+            self,
+            "Link Refund",
+            "Choose the original purchase:",
+            labels,
+            0,
+            False,
+        )
+        if not accepted:
+            return None
+        try:
+            index = labels.index(choice)
+        except ValueError:
+            return None
+        return candidates[index]
+
+    def link_refund(self) -> None:
+        selected = self._selected_rows()
+        if not selected:
+            return
+        if any(row.transfer_id for row in selected):
+            self._show_hint("Transfers cannot be linked as refunds")
+            return
+        positive = [row for row in selected if row.amount > 0]
+        negative = [row for row in selected if row.amount < 0]
+        if positive and len(negative) == 1 and (
+            len(positive) + 1 == len(selected)
+        ):
+            purchase = negative[0]
+            refunds = positive
+        elif positive and not negative and len(positive) == len(selected):
+            purchase = self._choose_refund_purchase(positive)
+            if purchase is None:
+                return
+            refunds = positive
+        else:
+            self._show_hint(
+                "Select a purchase plus its refund(s), or select refund(s) "
+                "to choose a purchase"
+            )
+            return
+        ids = [purchase.id, *[row.id for row in refunds]]
+        before = self.store.snapshot_transactions(sorted(set(ids)))
+        try:
+            self.store.link_refund(
+                purchase.id, [row.id for row in refunds]
+            )
+        except ValueError as exc:
+            self._show_message("Link refund", str(exc))
+            return
+        self._push_undo("link refund", before, sorted(set(ids)))
+        self._log_activity(
+            f"Linked {len(refunds)} refund(s) to "
+            f"{purchase.payee or 'purchase'}"
+        )
+        self._keep_selection_after_change(ids)
+        self._show_hint(
+            f"Linked {len(refunds)} refund(s) to "
+            f"{purchase.payee or 'purchase'}"
+        )
+
+    def unlink_refund(self) -> None:
+        ids = self._selected_ids()
+        if not ids:
+            return
+        related = self.store.refund_related_ids(ids)
+        before = self.store.snapshot_transactions(sorted(related))
+        count = self.store.unlink_refunds(ids)
+        if count == 0:
+            self._show_hint("No linked refunds on the selected transaction(s)")
+            return
+        self._push_undo(
+            "unlink refund", before, sorted(related)
+        )
+        self._log_activity(f"Unlinked {count} refund link(s)")
+        self._keep_selection_after_change(ids)
+        self._show_hint(f"Unlinked {count} refund link(s)")
+
+    def open_linked_transaction(self) -> None:
+        selected = self._selected_rows()
+        if len(selected) != 1:
+            return
+        row = selected[0]
+        target_id: int | None = None
+        if row.refund_of_id is not None:
+            target_id = row.refund_of_id
+        elif row.refund_count:
+            children = self.store.refund_child_ids(row.id)
+            if children:
+                target_id = children[0]
+        if target_id is None:
+            return
+        target = self.store.transaction(target_id)
+        if target is None:
+            self._show_hint("Linked transaction no longer exists")
+            return
+        if target.account_id == self.account_id:
+            self._select_ids([target.id])
+            self._focus_table(select_first=False)
+        else:
+            self.revealRequested.emit(target.account_id, target.id)
 
     def paste_transactions(self) -> None:
         if not _COPIED_TRANSACTIONS:

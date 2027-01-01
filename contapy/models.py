@@ -255,6 +255,10 @@ class TransactionRow:
     split_parent_id: int | None = None
     split_id: int | None = None
     sort_order: int = 0
+    refund_of_id: int | None = None
+    refund_parent_label: str = ""
+    refund_count: int = 0
+    refunded_total: float = 0.0
 
     @property
     def split_count(self) -> int:
