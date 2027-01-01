@@ -60,6 +60,124 @@ class _SortItem(QTableWidgetItem):
         return super().__lt__(other)
 
 
+class _ExistingDuplicateIndex:
+    """Match each incoming row to at most one existing ledger row."""
+
+    def __init__(self, rows: list[tuple[int, str, float, str, str]]):
+        self.rows = list(rows)
+        self.used: set[int] = set()
+        self.exact: dict[object, list[int]] = {}
+        self.by_key: dict[object, list[int]] = {}
+        self.by_day: dict[tuple[int, str], list[int]] = {}
+        self.by_small: dict[int, list[int]] = {}
+        self.by_account_amount: dict[tuple[int, float], list[int]] = {}
+        for row_id, (account_id, date_text, amount, memo, payee) in enumerate(
+            self.rows
+        ):
+            self.exact.setdefault(
+                import_fingerprint(account_id, date_text, amount, memo, payee),
+                [],
+            ).append(row_id)
+            key = import_amount_key(account_id, amount, memo, payee)
+            self.by_key.setdefault(key, []).append(row_id)
+            self.by_day.setdefault((account_id, date_text), []).append(row_id)
+            if is_small_duplicate_amount(amount):
+                self.by_small.setdefault(account_id, []).append(row_id)
+            self.by_account_amount.setdefault(
+                (account_id, round(amount, 2)), []
+            ).append(row_id)
+
+    def _take(self, candidates, predicate) -> bool:
+        for row_id in candidates or ():
+            if row_id in self.used:
+                continue
+            if predicate(row_id):
+                self.used.add(row_id)
+                return True
+        return False
+
+    def take(
+        self,
+        account_id: int,
+        date_text: str,
+        amount: float,
+        payee: str,
+        memo: str,
+        target_day: date | None,
+        window_days: int,
+    ) -> bool:
+        """Consume and report one matching existing row, if any."""
+        if account_id is None:
+            return False
+        fingerprint = import_fingerprint(
+            account_id, date_text, amount, memo, payee
+        )
+        if self._take(self.exact.get(fingerprint, ()), lambda _row: True):
+            return True
+        if memo.strip():
+            def near(row_id: int) -> bool:
+                _account, _date, existing_amount, existing_memo, _payee = (
+                    self.rows[row_id]
+                )
+                return (
+                    abs(round(amount - existing_amount, 2))
+                    <= IMPORT_AMOUNT_TOLERANCE + 1e-9
+                    and duplicate_memos_match(memo, existing_memo)
+                )
+
+            if self._take(
+                self.by_day.get((account_id, date_text), ()), near
+            ):
+                return True
+            if is_small_duplicate_amount(amount):
+                def small(row_id: int) -> bool:
+                    return duplicate_memos_match(
+                        memo, self.rows[row_id][3]
+                    )
+
+                if self._take(self.by_small.get(account_id, ()), small):
+                    return True
+        if window_days > 0 and target_day is not None:
+            key = import_amount_key(account_id, amount, memo, payee)
+
+            def in_window(row_id: int) -> bool:
+                try:
+                    existing_day = date.fromisoformat(self.rows[row_id][1])
+                except (TypeError, ValueError):
+                    return False
+                return abs((target_day - existing_day).days) <= window_days
+
+            if self._take(self.by_key.get(key, ()), in_window):
+                return True
+        if memo.strip():
+            def memo_match(row_id: int) -> bool:
+                _account, existing_date, _amount, existing_memo, _payee = (
+                    self.rows[row_id]
+                )
+                if not duplicate_memos_match(memo, existing_memo):
+                    return False
+                if existing_date == date_text:
+                    return True
+                if window_days > 0 and target_day is not None:
+                    try:
+                        existing_day = date.fromisoformat(existing_date)
+                    except (TypeError, ValueError):
+                        return False
+                    return (
+                        abs((target_day - existing_day).days) <= window_days
+                    )
+                return False
+
+            if self._take(
+                self.by_account_amount.get(
+                    (account_id, round(amount, 2)), ()
+                ),
+                memo_match,
+            ):
+                return True
+        return False
+
+
 class CsvImportDialog(QDialog):
     FIELDS = (
         ("date", "Date", True),
@@ -592,11 +710,9 @@ class CsvImportDialog(QDialog):
 
     def _refresh_preview(self, *_args) -> None:
         account_ids = [account.id for account in self.accounts]
-        existing, window_dates, memo_dates = (
-            self.store.import_duplicate_index(account_ids)
+        duplicate_index = _ExistingDuplicateIndex(
+            self.store.import_duplicate_rows(account_ids)
         )
-        small_memos = self.store.import_small_amount_memos(account_ids)
-        near_rows = self.store.import_near_amount_rows(account_ids)
         accounts_by_id = {account.id: account for account in self.accounts}
         preview_rows: list[
             tuple[int, str, str, str, float, str, bool, str, bool]
@@ -631,88 +747,16 @@ class CsvImportDialog(QDialog):
                 def matches_existing(
                     candidate_payee: str,
                     candidate_memo: str,
-                    *,
-                    existing_index=existing,
-                    window_index=window_dates,
-                    memo_index=memo_dates,
                 ) -> bool:
-                    key = import_fingerprint(
+                    return duplicate_index.take(
                         account_id,
                         date_text,
                         stored_amount,
-                        candidate_memo,
                         candidate_payee,
+                        candidate_memo,
+                        target_day,
+                        window_days,
                     )
-                    if key in existing_index:
-                        return True
-                    if candidate_memo.strip():
-                        for existing_amount, existing_memo in near_rows.get(
-                            (account_id, date_text), ()
-                        ):
-                            if (
-                                abs(round(stored_amount - existing_amount, 2))
-                                <= IMPORT_AMOUNT_TOLERANCE + 1e-9
-                                and duplicate_memos_match(
-                                    candidate_memo, existing_memo
-                                )
-                            ):
-                                return True
-                    if (
-                        candidate_memo.strip()
-                        and is_small_duplicate_amount(stored_amount)
-                    ):
-                        for existing_memo in small_memos.get(account_id, ()):
-                            if duplicate_memos_match(
-                                candidate_memo, existing_memo
-                            ):
-                                return True
-                    if window_days > 0 and target_day is not None:
-                        window_key = import_amount_key(
-                            account_id,
-                            stored_amount,
-                            candidate_memo,
-                            candidate_payee,
-                        )
-                        for existing_date in window_index.get(
-                            window_key, ()
-                        ):
-                            try:
-                                existing_day = date.fromisoformat(
-                                    existing_date
-                                )
-                            except (TypeError, ValueError):
-                                continue
-                            if (
-                                abs((target_day - existing_day).days)
-                                <= window_days
-                            ):
-                                return True
-                    if candidate_memo.strip():
-                        for existing_memo, existing_date in memo_index.get(
-                            (account_id, round(stored_amount, 2)), ()
-                        ):
-                            if not duplicate_memos_match(
-                                candidate_memo, existing_memo
-                            ):
-                                continue
-                            if existing_date == date_text:
-                                return True
-                            if (
-                                window_days > 0
-                                and target_day is not None
-                            ):
-                                try:
-                                    existing_day = date.fromisoformat(
-                                        existing_date
-                                    )
-                                except (TypeError, ValueError):
-                                    continue
-                                if (
-                                    abs((target_day - existing_day).days)
-                                    <= window_days
-                                ):
-                                    return True
-                    return False
 
                 is_duplicate = matches_existing(payee, memo)
                 # Some assignment rules rewrite the memo or create a payee
@@ -734,12 +778,6 @@ class CsvImportDialog(QDialog):
                         is_duplicate = matches_existing(
                             adjusted.payee, adjusted.memo
                         )
-                if not is_duplicate and memo.strip():
-                    near_rows.setdefault((account_id, date_text), []).append(
-                        (stored_amount, memo)
-                    )
-                    if is_small_duplicate_amount(stored_amount):
-                        small_memos.setdefault(account_id, []).append(memo)
             status_text = self._preview_status(row)
             is_pending = status_is_pending(status_text)
             if (

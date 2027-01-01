@@ -5801,6 +5801,40 @@ class DataStore:
         )
         self.conn.commit()
 
+    def import_duplicate_rows(
+        self, account_ids: list[int] | None = None
+    ) -> list[tuple[int, str, float, str, str]]:
+        """Existing ledger rows for occurrence-aware duplicate matching.
+
+        Returns ``(account_id, date, amount, memo, payee)`` tuples. Each row
+        can be consumed at most once while previewing an import, so repeated
+        incoming rows remain valid until they exhaust matching ledger rows.
+        Voided transactions are included for audit-safe duplicate detection.
+        """
+        sql = (
+            "SELECT account_id, date, amount, memo, payee "
+            "FROM transactions WHERE 1 = 1"
+        )
+        params: tuple = ()
+        if account_ids is not None:
+            ids = list(
+                dict.fromkeys(int(account_id) for account_id in account_ids)
+            )
+            if not ids:
+                return []
+            sql += f" AND account_id IN ({','.join('?' * len(ids))})"
+            params = tuple(ids)
+        return [
+            (
+                int(row["account_id"]),
+                str(row["date"]),
+                float(row["amount"]),
+                str(row["memo"] or ""),
+                str(row["payee"] or ""),
+            )
+            for row in self.conn.execute(sql, params)
+        ]
+
     def import_duplicate_index(
         self, account_ids: list[int] | None = None
     ) -> tuple[

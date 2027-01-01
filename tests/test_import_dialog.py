@@ -521,7 +521,6 @@ class ImportDialogTests(unittest.TestCase):
         target = self.write_csv(
             "rounding-target.csv",
             [
-                f"2031-11-30,-5260.00,{memo},Mar Pena Torres",
                 f"2031-11-30,-5260.89,{memo},Mar Pena Torres",
                 f"2031-11-30,-5260.90,{memo},Mar Pena Torres",
                 f"2031-12-01,-5260.00,{memo},Mar Pena Torres",
@@ -534,41 +533,44 @@ class ImportDialogTests(unittest.TestCase):
         self.assertEqual(
             dialog.preview.item(0, 0).checkState(), Qt.CheckState.Unchecked
         )
-        self.assertEqual(dialog.preview.item(1, 6).text(), "Duplicate")
+        self.assertNotEqual(dialog.preview.item(1, 6).text(), "Duplicate")
         self.assertEqual(
-            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Unchecked
+            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Checked
         )
         self.assertNotEqual(dialog.preview.item(2, 6).text(), "Duplicate")
-        self.assertEqual(
-            dialog.preview.item(2, 0).checkState(), Qt.CheckState.Checked
-        )
-        self.assertNotEqual(dialog.preview.item(3, 6).text(), "Duplicate")
-        self.assertEqual(dialog.skip_row_indexes(), {0, 1})
+        self.assertEqual(dialog.skip_row_indexes(), {0})
 
-    def test_same_memo_date_and_cents_duplicates_within_one_import(self) -> None:
+    def test_repeated_identical_rows_within_one_import_are_all_valid(self) -> None:
         target = self.write_csv(
-            "rounding-batch.csv",
+            "repeated-valid.csv",
             [
-                "2031-11-30,-100.01,Same purchase,Shop",
-                "2031-11-30,-100.00,Same purchase,Shop",
+                "2031-12-29,-359.10,AMAZON ANE 140618P37,Amazon",
+                "2031-12-29,-679.98,AMAZON ANE 140618P37,Amazon",
+                "2031-12-29,2830.05,DEP P/DEVOL MERCANCI,Bank",
+                "2031-12-29,2830.05,DEP P/DEVOL MERCANCI,Bank",
+                "2031-12-29,2830.05,DEP P/DEVOL MERCANCI,Bank",
+                "2031-12-29,2830.05,DEP P/DEVOL MERCANCI,Bank",
             ],
         )
         dialog = self.dialog(target)
         self.addCleanup(dialog.deleteLater)
 
-        self.assertEqual(
-            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Checked
-        )
-        self.assertEqual(dialog.preview.item(1, 6).text(), "Duplicate")
-        self.assertEqual(
-            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Unchecked
-        )
-        self.assertEqual(dialog.skip_row_indexes(), {1})
+        for row in range(6):
+            self.assertNotEqual(
+                dialog.preview.item(row, 6).text(), "Duplicate", row
+            )
+            self.assertEqual(
+                dialog.preview.item(row, 0).checkState(),
+                Qt.CheckState.Checked,
+                row,
+            )
+        self.assertEqual(dialog.skip_row_indexes(), set())
 
-    def test_small_amount_same_memo_duplicates_within_one_import(self) -> None:
+    def test_repeated_small_amount_rows_within_one_import_are_all_valid(self) -> None:
         target = self.write_csv(
             "small-batch.csv",
             [
+                "2031-03-01,-0.03,Tiny fee,Cafe",
                 "2031-03-01,-0.03,Tiny fee,Cafe",
                 "2031-03-05,-0.02,Tiny fee,Cafe",
             ],
@@ -576,14 +578,48 @@ class ImportDialogTests(unittest.TestCase):
         dialog = self.dialog(target)
         self.addCleanup(dialog.deleteLater)
 
-        self.assertEqual(
-            dialog.preview.item(0, 0).checkState(), Qt.CheckState.Checked
+        for row in range(3):
+            self.assertNotEqual(
+                dialog.preview.item(row, 6).text(), "Duplicate", row
+            )
+            self.assertEqual(
+                dialog.preview.item(row, 0).checkState(),
+                Qt.CheckState.Checked,
+                row,
+            )
+        self.assertEqual(dialog.skip_row_indexes(), set())
+
+    def test_repeated_rows_consume_existing_matches_one_for_one(self) -> None:
+        deposit = "2031-12-29,2830.05,DEP P/DEVOL MERCANCI,Bank"
+        seed = self.write_csv("repeat-seed.csv", [deposit, deposit])
+        self.store.import_csv(seed, account_id=self.account.id)
+        target = self.write_csv(
+            "repeat-target.csv",
+            [deposit, deposit, deposit, deposit],
         )
-        self.assertEqual(dialog.preview.item(1, 6).text(), "Duplicate")
+        dialog = self.dialog(target)
+        self.addCleanup(dialog.deleteLater)
+
         self.assertEqual(
-            dialog.preview.item(1, 0).checkState(), Qt.CheckState.Unchecked
+            [
+                dialog.preview.item(row, 0).checkState()
+                for row in range(4)
+            ],
+            [
+                Qt.CheckState.Unchecked,
+                Qt.CheckState.Unchecked,
+                Qt.CheckState.Checked,
+                Qt.CheckState.Checked,
+            ],
         )
-        self.assertEqual(dialog.skip_row_indexes(), {1})
+        self.assertEqual(
+            [
+                dialog.preview.item(row, 6).text()
+                for row in range(4)
+            ],
+            ["Duplicate", "Duplicate", "", ""],
+        )
+        self.assertEqual(dialog.skip_row_indexes(), {0, 1})
 
     def test_rule_rewritten_payee_still_detects_duplicate(self) -> None:
         self.store.add_rule(

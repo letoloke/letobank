@@ -1011,7 +1011,9 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(magnitudes, sorted(magnitudes, reverse=True))
 
         months = self.store.report_months(start, end, kind="expense")
-        self.assertEqual(len(months), 12)
+        # On the first days of a month, the seeded current month can contain
+        # only income so the expense series starts at the previous month.
+        self.assertIn(len(months), (11, 12))
         self.assertEqual(
             (months[0].label, months[0].year),
             (expected_start.strftime("%b"), expected_start.year),
