@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QLockFile, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 DEFAULT_TIMEOUT_MS = 700
@@ -31,6 +32,9 @@ class SingleInstance(QObject):
     ) -> None:
         super().__init__(parent)
         self.name = name or default_server_name()
+        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "-", self.name)
+        self.lock_path = Path(tempfile.gettempdir()) / f"{safe_name}.lock"
+        self._lock: QLockFile | None = None
         self._server: QLocalServer | None = None
         self._buffers: dict[QLocalSocket, bytes] = {}
 
@@ -44,13 +48,19 @@ class SingleInstance(QObject):
         ``False`` means another copy is already running; it has been asked to
         come forward, and this process should exit.
         """
+        if self._lock is not None:
+            return False
         payload = json.dumps(
             {"database": str(database) if database is not None else None}
         ).encode("utf-8")
-        if self._send(payload, timeout_ms):
+        lock = QLockFile(str(self.lock_path))
+        if not lock.tryLock(0):
+            # Another live process owns the instance. Ask it to come forward,
+            # but always refuse to start a second copy (fail closed).
+            self._send(payload, timeout_ms)
             return False
-
-        # Nothing answered: clear a socket left behind by a crashed instance.
+        self._lock = lock
+        # We own the OS lock, so any leftover socket is stale and safe to clear.
         QLocalServer.removeServer(self.name)
         server = QLocalServer(self)
         server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
@@ -58,16 +68,24 @@ class SingleInstance(QObject):
         if server.listen(self.name):
             self._server = server
             return True
-
-        # Another process may have won the race to listen. Forward once more;
-        # if even that fails, start anyway rather than refusing to open.
-        return not self._send(payload, timeout_ms)
+        # Could not listen despite owning the lock: release it and do not start
+        # a second instance.
+        self._lock = None
+        lock.unlock()
+        return False
 
     def close(self) -> None:
         if self._server is not None:
             self._server.close()
             self._server = None
             QLocalServer.removeServer(self.name)
+        if self._lock is not None:
+            self._lock.unlock()
+            self._lock = None
+            try:
+                self.lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def _send(self, payload: bytes, timeout_ms: int) -> bool:
         socket = QLocalSocket()

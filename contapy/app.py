@@ -211,12 +211,21 @@ def main(argv: list[str] | None = None) -> int:
     apply_theme(app)
     app.setWindowIcon(build_app_icon())
 
+    guard: SingleInstance | None = None
+    if not args.screenshot:
+        guard = SingleInstance(parent=app)
+        if not guard.acquire(database if explicit_database else None):
+            # Another copy is running; it has been asked to come forward.
+            return 0
+
     if not args.screenshot and not explicit_database:
         dialog = StartupDatabaseDialog(
             last_database(),
             default_db_path(),
         )
         if dialog.exec() != QDialog.DialogCode.Accepted:
+            if guard is not None:
+                guard.close()
             return 0
         database = dialog.database_path()
         if not is_temporary_database(database):
@@ -224,13 +233,6 @@ def main(argv: list[str] | None = None) -> int:
                 remember_database(database)
             except OSError:
                 pass
-
-    guard: SingleInstance | None = None
-    if not args.screenshot:
-        guard = SingleInstance(parent=app)
-        if not guard.acquire(database):
-            # Another copy is running; it has been asked to come forward.
-            return 0
 
     install_window_watermarks(app)
     install_shortcut_manager(app)
